@@ -15,11 +15,12 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Redirect, Response},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use hyper_util::{
     client::legacy::{connect::HttpConnector, Client},
     rt::{TokioExecutor, TokioIo},
 };
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::LazyLock, time::Duration};
 use strata_core::manifest::{valid_id, AppManifest};
 
 use crate::{
@@ -82,7 +83,7 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
         if app.manifest.alone.as_ref().is_some_and(|a| a.opens(req.uri().path())) {
             alone = s.stations.of(req.headers());
             if alone.is_none() && wants_page(&req) {
-                return knock(&s, &cfg, &req, cockpit.as_deref(), fr, &app.manifest.name);
+                return knock(&s, &req, fr, &app.manifest.name);
             }
         }
         if alone.is_none() {
@@ -163,27 +164,31 @@ fn sign_in_first(cfg: &ServerConfig, req: &Request, cockpit: Option<&str>) -> Re
 
 /// Un ordinateur inconnu devant une page ouverte aux postes : son code, à donner à un administrateur.
 /// La page s'ouvre toute seule dès que le poste est ajouté.
-fn knock(s: &Shared, cfg: &ServerConfig, req: &Request, cockpit: Option<&str>, fr: bool, app: &str) -> Response {
+fn knock(s: &Shared, req: &Request, fr: bool, app: &str) -> Response {
     let ip = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| guard::client_ip(c.0, req.headers()).to_string()).unwrap_or_default();
     let (code, cookie) = s.stations.knock(req.headers(), &ip);
-    let host = auth::host(req.headers()).unwrap_or_default();
-    let here = format!("{}://{host}{}", cfg.scheme(), req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
-    let core = cockpit.map(str::to_string).unwrap_or_else(|| cfg.core_url_at(Some(host)));
-    let sign = format!("{core}?next={}", enc(&here));
-    let (lang, title, text, link) = if fr {
-        ("fr", "Ce poste n’est pas enregistré", "Demandez à un administrateur de l’ajouter dans Strata, page Postes, avec ce code.", "Se connecter")
+    let (lang, title, text) = if fr {
+        ("fr", "Ce poste n’est pas enregistré", "Demandez à un administrateur de l’ajouter dans Strata, page Postes, avec ce code.")
     } else {
-        ("en", "This station is not registered", "Ask an administrator to add it in Strata, on the Stations page, with this code.", "Sign in")
+        ("en", "This station is not registered", "Ask an administrator to add it in Strata, on the Stations page, with this code.")
     };
+    // La page est servie à l'adresse du plugin : la police voyage avec elle.
+    static FONTS: LazyLock<String> = LazyLock::new(|| {
+        let face = |weight: u16, b: &[u8]| {
+            format!("@font-face{{font-family:Inter;font-weight:{weight};src:url(data:font/woff2;base64,{}) format('woff2')}}", STANDARD.encode(b))
+        };
+        face(400, include_bytes!("../../../packages/ui/src/styles/fonts/inter-400.woff2"))
+            + &face(500, include_bytes!("../../../packages/ui/src/styles/fonts/inter-500.woff2"))
+    });
     let html = format!(
-        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{app}</title><style>
-:root{{color-scheme:dark}}body{{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0b0b0c;color:#f3f2ef;font:18px/1.5 Inter,system-ui,sans-serif}}
-main{{padding:32px;max-width:620px;text-align:center}}h1{{font-size:clamp(26px,4vw,40px);font-weight:600;letter-spacing:-.02em;margin:0 0 12px}}p{{margin:0;color:#a3a19b}}
-b{{display:block;margin:44px 0;font:600 clamp(44px,9vw,88px)/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em}}a{{color:#a3a19b;font-size:15px}}
-</style></head><body><main><h1>{title}</h1><p>{text}</p><b>{code}</b><a href="{sign}">{link}</a></main>
-<script>setInterval(()=>fetch(location.href,{{headers:{{accept:'text/html'}},redirect:'manual'}}).then(r=>r.status!==403&&location.reload(),()=>{{}}),3000)</script></body></html>"#,
+        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{app}</title><style>{fonts}
+:root{{color-scheme:dark;font-size:clamp(13px,min(1.25vw,2vh),30px)}}@media(max-width:700px){{:root{{font-size:13px}}}}body{{margin:0;min-height:100vh;min-height:100dvh;box-sizing:border-box;padding:6.6rem 1.5rem 2rem;text-align:center;background:linear-gradient(180deg,#121316,#0b0c0e 46%) #0b0c0e;color:#f3f2ef;font-family:Inter,system-ui,sans-serif}}
+svg{{width:4rem;height:4rem;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}}h1{{margin:5.9rem 0 .75rem;font-size:3rem;line-height:1.12;font-weight:500;letter-spacing:-.025em}}p{{max-width:42rem;margin:0 auto;color:#9c9ea5;font-size:1.2rem;line-height:1.4}}
+b{{display:inline-block;margin-top:1.6rem;padding:1.35rem 2.6rem;border:1px solid rgba(255,255,255,.12);border-radius:.8rem;font-size:3.25rem;line-height:1.25;font-weight:500;letter-spacing:.06em}}
+</style></head><body><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 12.5-5-5M9.5 12.5l5-5"/><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></svg><h1>{title}</h1><p>{text}</p><b>{code}</b>
+<script>setInterval(()=>fetch(location.href,{{method:'HEAD',headers:{{accept:'text/html'}},redirect:'manual'}}).then(r=>r.status!==403&&location.reload(),()=>{{}}),3000)</script></body></html>"##,
         app = esc(app),
-        sign = esc(&sign),
+        fonts = *FONTS,
     );
     let mut res = (StatusCode::FORBIDDEN, html).into_response();
     let h = res.headers_mut();
