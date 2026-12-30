@@ -19,7 +19,7 @@
 //! public = ["/output/"]  # chemins servis sans connexion (sorties pour un mélangeur…)
 //!
 //! [alone]             # facultatif : ce qu'un poste déclaré ouvre sans que personne ne se connecte
-//! paths = ["/studio/", "/api/"]      # ses chemins
+//! paths = ["/*/control/", "/api/"]   # ses chemins
 //! rights = ["studio.run"]            # les droits du poste dans l'appli
 //! asks = { call = ["call.invite"] }  # ce qu'il fait faire à d'autres plugins à travers elle
 //!
@@ -668,6 +668,11 @@ impl Alone {
     }
 }
 
+/// Un début de chemin d'une fiche : ni `/`, ni que des `*`, ce serait tout ouvrir.
+fn start(p: &str) -> bool {
+    p.starts_with('/') && !p.contains("..") && p.split('/').any(|s| !s.is_empty() && s != "*")
+}
+
 /// Ce chemin est-il sous l'un de ces débuts ?
 /// Un chemin ambigu (`..`, `.`, `//`, `\`, ou ces signes encodés en %) ne l'est jamais : l'appli
 /// pourrait le ramener à une adresse privée (`/output/../api`).
@@ -682,10 +687,12 @@ fn under(starts: &[String], path: &str) -> bool {
     if ambiguous {
         return false;
     }
+    // Segment par segment : `/health` couvre `/health` et `/health/…`, pas `/healthX` ; `*` est un segment
+    // quelconque (`/*/regie` : la régie de chaque studio).
     starts.iter().any(|p| {
-        // Sur une frontière de segment : `/health` couvre `/health` et `/health/…`, pas `/healthX`.
-        let base = p.trim_end_matches('/');
-        path == base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')) || (base.is_empty() && path.starts_with('/'))
+        let mut at = path.split('/');
+        let mut want = p.trim_end_matches('/').split('/');
+        want.all(|w| at.next().is_some_and(|seg| w == seg || (w == "*" && !seg.is_empty())))
     })
 }
 
@@ -739,11 +746,11 @@ impl AppManifest {
                 return Err("[run] needs a command".into());
             }
         }
-        if let Some(p) = self.relay.public.iter().find(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..")) {
+        if let Some(p) = self.relay.public.iter().find(|p| !start(p)) {
             return Err(format!("[relay] public paths start with / and are not / alone: {p:?}"));
         }
         if let Some(a) = &self.alone {
-            if a.paths.is_empty() || a.paths.iter().any(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..") || p.starts_with("/strata")) {
+            if a.paths.is_empty() || a.paths.iter().any(|p| !start(p) || p.starts_with("/strata")) {
                 return Err("[alone] paths start with / and are not / alone".into());
             }
             if let Some(r) = a.rights.iter().find(|r| !self.rights.iter().any(|x| x.id == **r)) {
@@ -1014,7 +1021,15 @@ core = ">=0.1, <1"
         assert!(!m.relay.is_public("/output//x"));
         assert!(!m.relay.is_public("/healthX"));
         assert!(m.relay.is_public("/health/live"));
-        assert!(AppManifest::parse(&text.replace("\"/health\"", "\"/\""), "t").is_err(), "/ alone would open everything");
+        for all in ["/", "/*", "/*/", "//"] {
+            assert!(AppManifest::parse(&text.replace("/health", all), "t").is_err(), "{all} would open everything");
+        }
+        // Un segment quelconque, à sa place.
+        let m = AppManifest::parse(&text.replace("/health", "/*/retour/*"), "t").unwrap();
+        assert!(m.relay.is_public("/voltaire/retour/4F2K") && m.relay.is_public("/voltaire/retour/4F2K/x"));
+        for no in ["/voltaire/retour", "/voltaire/retour/", "/voltaire/regie/x", "/a/b/retour/x", "//retour/x"] {
+            assert!(!m.relay.is_public(no), "{no}");
+        }
         assert!(AppManifest::parse(&text.replace("bin/livecut", " "), "t").is_err());
     }
 

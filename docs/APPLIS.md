@@ -1593,9 +1593,9 @@ GET  <port><path>
                   "macros": [{"n": 0, "name": "Base"}]},
      "recorders": {"<enregistreur>": {"online": true, "detail": "…", "auth": false}},
      "lights":   {"online": true},
-     "desk":     {"online": true, "url": "/regie/voltaire"},
-     "page":     {"online": true, "url": "/studio/voltaire"},
-     "screen":   {"online": true, "url": "/retour/voltaire"}}}}
+     "desk":     {"online": true, "url": "/voltaire/regie"},
+     "page":     {"online": true, "url": "/voltaire/control"},
+     "screen":   {"online": true, "url": "/voltaire/retour"}}}}
 POST <port><path>/screen   {"studio": "<id>"}   → l'écran de contrôle change d'adresse (Core ≥ 0.5.233)
 ```
 
@@ -2043,7 +2043,7 @@ périphériques vus, clé masquée, état vivant ; `PUT` prend `{enabled, protoc
 
 ```toml
 [alone]                              # core = ">=0.5.234"
-paths = ["/studio/", "/api/"]        # les débuts de chemin qu'un poste ouvre sans que personne ne se connecte
+paths = ["/*/control/", "/api/"]     # les débuts de chemin qu'un poste ouvre sans que personne ne se connecte
 rights = ["studio.run"]              # ses droits dans l'appli (des [[rights]] de la fiche)
 asks = { call = ["call.invite"] }    # ce qu'il fait faire à d'autres plugins à travers elle : par plugin, ses droits là-bas
 ```
@@ -2053,6 +2053,9 @@ Postes* ouvre ces chemins ; l'appli reçoit une identité (`X-Strata-User-Id: st
 `X-Strata-User-Name`), les droits de `rights` et l'antenne du poste (`X-Strata-Station-Outputs`), jamais
 administrateur. Le reste de l'appli demande toujours une personne ; quelqu'un de connecté sur ce poste reste
 lui-même.
+
+`*` vaut pour un segment quelconque (`/*/control/` : le contrôle de chaque studio), ici comme dans `[relay] public`
+(`core = ">=0.5.235"`).
 
 Un ordinateur inconnu qui ouvre une de ces pages voit un code (« 7F2K-9Q ») : un administrateur l'ajoute avec
 ce code dans *Postes › Ajouter un poste*, et la page s'ouvre. Rangé dans la régie d'un studio, il y a l'antenne.

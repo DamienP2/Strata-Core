@@ -17,3 +17,9 @@ Pas exclu : la carte réseau du serveur, à l'envoi ou à la réception.
 - [ ] Relire le résultat d'une heure avec les cœurs de la VM fixés, puis rendre ce réglage permanent
   ou l'annuler (il disparaît quand la VM s'éteint).
 - [ ] Sur place : essayer DPDK (SR-IOV) dans Proxmox.
+
+## Nouveaux plugins
+
+- [ ] Prompteur : un plugin à part, retiré de Studio (texte de l'émission ou du conducteur Newsroom, vitesse,
+  suivi de la voix, écran devant la caméra).
+- [ ] Production : la réalisation avec un mélangeur intégré.
