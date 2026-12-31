@@ -5,7 +5,7 @@ import { indexGraph, linkPlan, portRows, scopeTo, type PluginNode } from '../src
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
 import { studioCard, withoutCall } from '../src/settings/studios/flux.ts';
 import { blank, bodyOf, carry, docOf, dropMics, losing, ranges, unlinked, voices, extraPort, freeNumber, linksOf, othersOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
-import { angleOf, around, lampKind, lampSpot, modelOf, moodOf, placedLamps, shade, spread } from '../src/settings/studios/plateau/set.ts';
+import { angleOf, around, facing, radioPlaces, lampKind, lampSpot, modelOf, moodOf, placedLamps, shade, spread } from '../src/settings/studios/plateau/set.ts';
 import { misplaced, MODELS, pieces, room } from '../src/settings/studios/fixtures.ts';
 
 const inp = (id: string, add = false) => ({ port: `i:studio/${id}`, id, name: id, kinds: [], busy: false, locked: false, ...(add ? { add } : {}) });
@@ -145,6 +145,11 @@ assert.deepEqual([angleOf(0, -2), angleOf(1, 0)], [270, 0]);
 assert.deepEqual([spread(1), spread(4)], [[214], [139, 189, 239, 289]]);
 assert.ok(new Set(spread(12)).size === 12 && spread(12).every((a) => a >= 0 && a < 360));
 assert.deepEqual([lampKind('ARRI SkyPanel (mode 2, CCT)'), lampKind('Aputure LS 600x Pro'), lampKind('Astera Titan / Helios / Nyx (Dim RGB)')], ['panel', 'spot', 'tube']);
+// La table radio : le grand bout à l'opposé de son angle, cinq places au bord, qui tournent avec elle.
+const radio = { shape: 'radio' as const, size: 2.6, depth: 1.7, turn: 0 };
+assert.deepEqual([near(around(radio, 180, 0)), near(around(radio, 0, 0.5)), near(around({ ...radio, turn: 90 }, 270, 0))], [[-1.3, 0], [1.8, 0], [0, -1.3]]);
+assert.deepEqual([radioPlaces(9, 45).length, radioPlaces(2, 45)], [5, [225, 147]]);
+assert.deepEqual([facing({ x: 0, z: 0 }, { x: 0, z: 2 }), facing({ x: 0, z: 0 }, { x: -1, z: 0 })], [0, 270]);
 const st = blank('s', 9, 'Neuf');
 const bare = modelOf(st, [], {}, (f) => f);
 assert.ok(bare.lamps.length > 4 && bare.lamps.every((l) => l.ghost) && bare.decor === null);

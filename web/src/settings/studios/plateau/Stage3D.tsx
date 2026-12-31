@@ -50,6 +50,7 @@ const spotOf = (m: Model, h: Hit): { x: number; y: number; z: number } | null =>
     return c ? { x: c.x, y: c.h, z: c.z } : null;
   }
   if (h.kind === 'seat') return { x: 0, y: 0.75, z: 0 };
+  if (h.kind === 'turn') return { x: 0, y: 0.08, z: 0 };
   return (h.kind === 'lamp' ? m.lamps : m.screens).find((x) => x.id === h.id) ?? null;
 };
 
@@ -113,8 +114,10 @@ export function Stage3D(props: Props) {
     const what = p.hit(x, y);
     drag.current = { x: e.clientX, y: e.clientY, turn: p.view.turn, tilt: p.view.tilt, moved: false, what };
     const at = what && props.moves?.includes(what.kind) ? spotOf(props.model, what) : null;
+    // Une place et une orientation suivent le doigt autour de leur centre.
+    const pointed = what?.kind === 'seat' || what?.kind === 'turn';
     const here = at && p.at(x, y, at.y);
-    if (what && at && here) drag.current.held = { h: { kind: what.kind, id: what.id }, y: at.y, dx: what.kind === 'seat' ? 0 : at.x - here.x, dz: what.kind === 'seat' ? 0 : at.z - here.z, to: at };
+    if (what && at && here) drag.current.held = { h: { kind: what.kind, id: what.id }, y: at.y, dx: pointed ? 0 : at.x - here.x, dz: pointed ? 0 : at.z - here.z, to: at };
   };
   const move = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;

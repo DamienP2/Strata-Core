@@ -5,11 +5,13 @@
 import type { Lamp, Model, Seat } from './plateau';
 
 export interface TableShape {
-  /** `none` : la table est déjà dans le décor. */
-  shape: 'round' | 'rect' | 'none';
-  /** Son diamètre ou sa largeur ; sa profondeur (`rect`). */
+  /** `radio` : le trapèze d'un studio de radio, ouvert au milieu ; `none` : la table est déjà dans le décor. */
+  shape: 'round' | 'rect' | 'radio' | 'none';
+  /** Son diamètre ou sa longueur ; sa profondeur (`rect`, `radio`). */
   size: number;
   depth: number;
+  /** Combien elle est tournée (degrés, `rect` et `radio`). */
+  turn?: number;
 }
 export interface Spot {
   x: number;
@@ -55,7 +57,8 @@ export interface LookDoc {
 /** D'un studio, ce qui fait son plateau. */
 export interface StudioSet {
   set: SetDoc;
-  cameras: { id: string; x: number; z: number; h: number }[];
+  /** `turn` : vers où elle regarde (0 : le public) ; null : la personne ou la table. */
+  cameras: { id: string; kind?: string; x: number; z: number; h: number; turn?: number | null }[];
   lights: { kind: string; fixtures: FixtureDoc[] };
 }
 export type LampKind = 'panel' | 'spot' | 'tube';
@@ -67,12 +70,41 @@ const round = (v: number) => Math.round(v * 100) / 100;
 /** Entre le bord de la table et une personne assise. */
 export const SIT = 0.46;
 
+type Pt = [number, number];
+/** Le bord d'une table radio, le grand bout (celui du présentateur) à x négatif : deux angles coupés, puis le petit bout. */
+export function radioEdge(t: TableShape): Pt[] {
+  const [l, d] = [t.size, t.depth];
+  return [[-0.5 * l, -0.34 * d], [-0.33 * l, -0.5 * d], [0.5 * l, -0.22 * d], [0.5 * l, 0.22 * d], [-0.33 * l, 0.5 * d], [-0.5 * l, 0.34 * d]];
+}
+/** Son ouverture, au milieu. */
+export const radioHole = (t: TableShape): Pt[] => [[-0.2, -0.22], [0.28, -0.07], [0.28, 0.07], [-0.2, 0.22]].map(([x, z]) => [x * t.size, z * t.depth]);
+/** La table radio a cinq places : une au grand bout, deux de chaque côté. */
+export const RADIO = { most: 5, size: 2.6, depth: 1.7, turn: 45, places: [180, 102, 258, 48, 312] };
+export const radioPlaces = (n: number, turn: number) => RADIO.places.slice(0, n).map((a) => (a + turn) % 360);
+
 /** Un point autour de la table, à `out` mètres de son bord. */
 export function around(t: TableShape, deg: number, out = SIT): { x: number; z: number } {
-  const [c, s] = [Math.cos(deg * RAD), Math.sin(deg * RAD)];
-  const r = t.shape === 'rect' ? Math.min((t.size / 2 + out) / Math.max(Math.abs(c), 1e-6), (t.depth / 2 + out) / Math.max(Math.abs(s), 1e-6)) : t.size / 2 + out;
-  return { x: c * r, z: s * r };
+  const flat = t.shape === 'rect' || t.shape === 'radio';
+  const a = (deg - (flat ? (t.turn ?? 0) : 0)) * RAD;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  let r = t.size / 2 + out;
+  if (t.shape === 'rect') r = Math.min((t.size / 2 + out) / Math.max(Math.abs(c), 1e-6), (t.depth / 2 + out) / Math.max(Math.abs(s), 1e-6));
+  if (t.shape === 'radio') {
+    const l = radioEdge(t);
+    r = Math.min(
+      ...l.map(([x, z], i) => {
+        const [u, v] = l[(i + 1) % l.length];
+        const len = Math.hypot(u - x, v - z);
+        const [nx, nz] = [(v - z) / len, (x - u) / len];
+        const to = c * nx + s * nz;
+        return to > 1e-6 ? (x * nx + z * nz + out) / to : Infinity;
+      }),
+    );
+  }
+  return { x: Math.cos(deg * RAD) * r, z: Math.sin(deg * RAD) * r };
 }
+/** Vers où regarder pour voir ce point (0 : le public, comme un écran). */
+export const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.round((((Math.atan2(to.x - from.x, to.z - from.z) / RAD) % 360) + 360) % 360) % 360;
 export const angleOf = (x: number, z: number) => Math.round((((Math.atan2(z, x) / RAD) % 360) + 360) % 360);
 
 /** Des places d'usage, serrées en face des caméras tant qu'elles tiennent. */
@@ -119,7 +151,7 @@ export const screenHigh = (s: Pick<ScreenDoc, 'width' | 'tall'>) => (s.tall ? (s
 export const kindOf = (f: Pick<FixtureDoc, 'shape' | 'model'>): LampKind => f.shape || lampKind(f.model);
 
 /** Chaque caméra, là où elle est ou à sa place d'usage. */
-export const placedCams = (s: StudioSet) => s.cameras.map((c, i) => (c.h ? { id: c.id, x: c.x, y: c.h, z: c.z } : { id: c.id, ...camSpot(i) }));
+export const placedCams = (s: StudioSet) => s.cameras.map((c, i) => ({ id: c.id, turn: c.turn ?? null, ...(c.h ? { x: c.x, y: c.h, z: c.z } : camSpot(i)) }));
 /** Chaque projecteur, de même. */
 export function placedLamps(s: StudioSet): Lamp[] {
   const { table: t } = s.set;
@@ -138,9 +170,9 @@ export function placedLamps(s: StudioSet): Lamp[] {
 export function modelOf(s: StudioSet, seats: Seat[], looks: Record<string, string>, url: (file: string) => string): Model {
   const { decor: d, table, screens } = s.set;
   return {
-    table: { shape: table.shape, size: table.size, depth: table.depth },
+    table: { shape: table.shape, size: table.size, depth: table.depth, turn: table.turn ?? 0 },
     seats,
-    cams: placedCams(s).map((c) => ({ id: c.id, x: c.x, z: c.z, h: c.y, to: looks[c.id] ?? '' })),
+    cams: placedCams(s).map((c) => ({ id: c.id, x: c.x, z: c.z, h: c.y, to: looks[c.id] ?? '', turn: s.cameras.find((x) => x.id === c.id)?.kind === 'ptz' && looks[c.id] ? null : c.turn })),
     lamps: placedLamps(s),
     screens: screens.map((x) => ({ id: x.id, x: x.x, y: x.y || 1.6, z: x.z, turn: x.turn, w: x.width, h: screenHigh(x), stand: x.stand })),
     decor: d.file ? { url: url(d.file), x: d.x, z: d.z, turn: d.turn } : null,

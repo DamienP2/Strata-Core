@@ -22,6 +22,8 @@ export interface Camera {
   x: number;
   z: number;
   h: number;
+  /** Orientée à la main (degrés, 0 : le public) ; null : vers sa place. */
+  turn?: number | null;
 }
 /** Une entrée du mélangeur : une caméra (son id), une autre source du studio (`in:<son entrée>`), `studio`, `mics`,
  * `call:<n>`. */
@@ -300,6 +302,8 @@ export const bodyOf = (d: StudiosDoc): Studio[] =>
 
 // ---------- L'équipement ----------
 
+/** Une table radio n'a que cinq places. */
+export const mostOf = (s: StudioDoc, k: Gear) => (k === 'places' && s.set.table.shape === 'radio' ? 5 : MOST[k]);
 export type Gear = 'cameras' | 'audio' | 'call' | 'graphics' | 'places' | 'other' | 'screens' | 'recorders';
 export const LINE_NAME: Record<LineKind, string> = { audio: 'Audio input {n}', call: 'Call {n}', graphics: 'Graphics {n}', other: 'Source {n}' };
 /** Au plus, de chaque. */

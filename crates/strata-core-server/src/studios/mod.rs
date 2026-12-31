@@ -76,6 +76,8 @@ pub struct Camera {
     pub x: f64,
     pub z: f64,
     pub h: f64,
+    /// Orientée à la main (degrés, 0 : le public) ; vide : vers la personne qu'elle montre.
+    pub turn: Option<i16>,
 }
 
 /// Ce qui commande le studio.
@@ -247,12 +249,13 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
             }
             let name = name(&c.name)?;
             let (x, z, h) = (set::at(c.x), set::at(c.z), set::high(c.h));
+            let turn = c.turn.map(set::angle);
             cameras.push(if c.kind == "ptz" {
                 let (address, port) = split(address(&c.address)?, c.port);
                 let password = c.password.chars().filter(|c| !c.is_control()).take(128).collect();
-                Camera { name, address, port, user: devices::line(&c.user, 128), password, x, z, h, ..c }
+                Camera { name, address, port, user: devices::line(&c.user, 128), password, x, z, h, turn, ..c }
             } else {
-                Camera { id: c.id, kind: "fixed".into(), name, x, z, h, ..Camera::default() }
+                Camera { id: c.id, kind: "fixed".into(), name, x, z, h, turn, ..Camera::default() }
             });
         }
         let mut lines = s.lines;

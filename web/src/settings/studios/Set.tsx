@@ -1,13 +1,13 @@
 // L'onglet Plateau d'un studio : son décor (un fichier GLB), sa table et ses places, ses écrans, ses caméras, dans un
 // modèle en trois dimensions où l'on déplace chacun à la main.
 import { useRef, useState } from 'react';
-import { Box, CloudUpload, Monitor, Plus, Trash2, Video } from 'lucide-react';
-import { Button, confirmDialog, Dropdown, Field, IconButton, Segmented, Switch, t, toast } from '@strata/ui';
+import { Box, CloudUpload, Crosshair, Monitor, Plus, Trash2, Video } from 'lucide-react';
+import { Button, confirmDialog, Dropdown, Field, IconButton, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { upload } from '../../api';
 import { friendly } from '../../errors';
 import { newId, noDecor, type StudioDoc } from './model';
 import type { Hit, Seat } from './plateau/plateau';
-import { angleOf, modelOf, moodOf, overSeat, placedCams, screenHigh, screenSpot, spread, type ScreenDoc } from './plateau/set';
+import { angleOf, around, facing, modelOf, moodOf, overSeat, placedCams, RADIO, radioPlaces, screenHigh, screenSpot, spread, type ScreenDoc } from './plateau/set';
 import { Stage3D, type Tag } from './plateau/Stage3D';
 
 type Edit = (fn: (s: StudioDoc) => void) => void;
@@ -46,7 +46,13 @@ export function Metres({ value, onChange, label, min = 0, max = 30, unit = 'm' }
 /** Des personnes d'exemple, une par place. */
 export const extras = (s: StudioDoc): Seat[] => s.set.table.places.map((at, i) => ({ id: String(i + 1), at, look: [i, i, i, (i + 1) % 2] }));
 /** Ce que regarde chaque caméra : la première, tout le monde ; les autres, une place chacune. */
-export const looksAt = (s: StudioDoc) => Object.fromEntries(s.cameras.map((c, i) => [c.id, i ? String(((i - 1) % s.set.table.places.length) + 1) : '']));
+export const looksAt = (s: StudioDoc) => Object.fromEntries(s.cameras.map((c, i) => [c.id, i && c.turn == null ? String(((i - 1) % s.set.table.places.length) + 1) : '']));
+
+/** Vers où regarde une caméra qu'on n'a pas tournée : sa place, ou la table. */
+const aimOf = (s: StudioDoc, id: string, from: { x: number; z: number }) => {
+  const at = s.set.table.places[Number(looksAt(s)[id]) - 1];
+  return facing(from, at === undefined ? { x: 0, z: 0 } : around(s.set.table, at));
+};
 
 /** Met un objet du plateau à cette place. */
 export function put(x: StudioDoc, h: Hit, px: number, pz: number) {
@@ -57,14 +63,36 @@ export function put(x: StudioDoc, h: Hit, px: number, pz: number) {
     const high = placedCams(x).find((c) => c.id === h.id)?.y ?? 1.4;
     for (const y of x.cameras) if (y.id === h.id) [y.x, y.z, y.h] = [a, b, high];
   }
+  if (h.kind === 'turn') {
+    const at = placedCams(x).find((c) => c.id === h.id);
+    for (const y of x.cameras) if (at && y.id === h.id) y.turn = facing(at, { x: px, z: pz });
+  }
 }
 
 /** Donne `n` places à la table ; celles qu'on a déplacées restent où elles sont. */
 export function setPlaces(x: StudioDoc, n: number) {
-  const l = x.set.table.places;
-  const usual = String(l) === String(spread(l.length));
-  x.set.table.places = usual ? spread(n) : n < l.length ? l.slice(0, n) : [...l, ...Array.from({ length: n - l.length }, (_, i) => (l[l.length - 1] + 45 * (i + 1)) % 360)];
+  const { places: l, shape, turn = 0 } = x.set.table;
+  if (shape === 'radio') n = Math.min(n, RADIO.most);
+  const byUse = shape === 'radio' ? (k: number) => radioPlaces(k, turn) : spread;
+  const usual = String(l) === String(byUse(l.length));
+  x.set.table.places = usual ? byUse(n) : n < l.length ? l.slice(0, n) : [...l, ...Array.from({ length: n - l.length }, (_, i) => (l[l.length - 1] + 45 * (i + 1)) % 360)];
   x.set.table.host = Math.min(x.set.table.host, n - 1);
+}
+
+/** Change de table : chacun retrouve une place à son bord. */
+export function setShape(x: StudioDoc, shape: StudioDoc['set']['table']['shape']) {
+  const t = x.set.table;
+  if (shape === t.shape) return;
+  const n = t.places.length;
+  Object.assign(t, { shape }, shape === 'radio' ? { size: RADIO.size, depth: RADIO.depth, turn: RADIO.turn } : { turn: 0 });
+  t.places = shape === 'radio' ? radioPlaces(Math.min(n, RADIO.most), RADIO.turn) : spread(n);
+  t.host = shape === 'radio' ? 0 : Math.min(t.host, n - 1);
+}
+/** Tourne la table, et ceux qui y sont assis avec elle. */
+export function turnTable(x: StudioDoc, turn: number) {
+  const t = x.set.table;
+  t.places = t.places.map((a) => (((a + turn - (t.turn ?? 0)) % 360) + 360) % 360);
+  t.turn = turn;
 }
 
 export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
@@ -123,11 +151,11 @@ export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
       <Stage3D
         model={modelOf(now, seats, looksAt(now), decorUrl)}
         mood={moodOf(now, now.lights.scenes.find((x) => x.looks.some((y) => y.level))?.looks)}
-        state={{ lamps: false, screen: sel?.kind === 'screen' ? sel.id : '', cam: sel?.kind === 'cam' ? sel.id : '' }}
+        state={{ lamps: false, screen: sel?.kind === 'screen' ? sel.id : '', cam: sel?.kind === 'cam' ? sel.id : '', grip: true }}
         view={{ size: 6.7, tilt: 32, cy: -0.045 }}
         tags={tags}
-        onPick={(h) => h && h.kind !== 'seat' && setSel(h)}
-        moves={['screen', 'cam', 'seat']}
+        onPick={(h) => h && h.kind !== 'seat' && h.kind !== 'turn' && setSel(h)}
+        moves={['screen', 'cam', 'seat', 'turn']}
         onMove={(h, x, z, end) => (end ? (setDrag(null), edit((d) => put(d, h, x, z))) : setDrag({ h, x, z }))}
         onDecor={setSize}
       />
@@ -176,14 +204,20 @@ export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
                 options={[
                   { value: 'round', label: t('Round') },
                   { value: 'rect', label: t('Rectangular') },
+                  { value: 'radio', label: 'Radio', sub: t('5 people at most') },
                   { value: 'none', label: t('Already in the decor') },
                 ]}
-                onChange={(v) => edit((x) => void (x.set.table.shape = v as typeof table.shape))}
+                onChange={async (v) => {
+                  const gone = v === 'radio' ? table.places.length - RADIO.most : 0;
+                  if (gone > 0 && !(await confirmDialog({ title: t('The radio table seats 5 people at most'), message: tn(gone, '{n} place is removed.', '{n} places are removed.'), confirm: t('Change the table') }))) return;
+                  edit((x) => setShape(x, v as typeof table.shape));
+                }}
               />
             </Field>
-            <Metres label={table.shape === 'rect' ? t('Width') : t('Diameter')} value={table.size} min={0.4} max={8} onChange={(n) => edit((x) => void (x.set.table.size = n))} />
-            {table.shape === 'rect' && <Metres label={t('Depth')} value={table.depth} min={0.4} max={5} onChange={(n) => edit((x) => void (x.set.table.depth = n))} />}
-            <Metres label={t('Places')} unit="" value={table.places.length} min={1} max={16} onChange={places} />
+            <Metres label={table.shape === 'rect' ? t('Width') : table.shape === 'radio' ? t('Length') : t('Diameter')} value={table.size} min={0.4} max={8} onChange={(n) => edit((x) => void (x.set.table.size = n))} />
+            {(table.shape === 'rect' || table.shape === 'radio') && <Metres label={t('Rotation')} unit="°" value={table.turn ?? 0} max={359} onChange={(n) => edit((x) => turnTable(x, n))} />}
+            {(table.shape === 'rect' || table.shape === 'radio') && <Metres label={t('Depth')} value={table.depth} min={0.4} max={5} onChange={(n) => edit((x) => void (x.set.table.depth = n))} />}
+            <Metres label={t('Places')} unit="" value={table.places.length} min={1} max={table.shape === 'radio' ? RADIO.most : 16} onChange={places} />
             <Field label={t('studios|Host')}>
               <Dropdown value={String(table.host)} options={table.places.map((_, i) => ({ value: String(i), label: t('Place {n}', { n: i + 1 }) }))} onChange={(v) => edit((x) => void (x.set.table.host = Number(v)))} />
             </Field>
@@ -259,6 +293,10 @@ export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
                       <Metres key={k} label={k.toUpperCase()} value={cams[i][k]} min={-30} onChange={(n) => edit((d) => d.cameras.filter((y) => y.id === c.id).forEach((y) => Object.assign(y, { x: cams[i].x, z: cams[i].z, h: cams[i].y, [k]: n })))} />
                     ))}
                     <Metres label={t('Height')} value={cams[i].y} min={0.1} max={15} onChange={(n) => edit((d) => d.cameras.filter((y) => y.id === c.id).forEach((y) => Object.assign(y, { x: cams[i].x, z: cams[i].z, h: n })))} />
+                    <Metres label={t('Rotation')} unit="°" value={c.turn ?? aimOf(now, c.id, cams[i])} max={359} onChange={(n) => edit((d) => d.cameras.filter((y) => y.id === c.id).forEach((y) => void (y.turn = n)))} />
+                    <Button size="sm" className="pl3-aim" icon={<Crosshair size={13} />} disabled={c.turn == null} onClick={() => edit((d) => d.cameras.filter((y) => y.id === c.id).forEach((y) => void (y.turn = null)))}>
+                      {t('Aim by itself')}
+                    </Button>
                   </div>
                 )}
               </div>

@@ -34,20 +34,25 @@ pub struct Decor {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Table {
-    /// `round`, `rect` ; `none` : elle est déjà dans le décor.
+    /// `round`, `rect`, `radio` (un trapèze ouvert au milieu, [`RADIO`] places) ; `none` : elle est déjà dans le décor.
     pub shape: String,
-    /// Son diamètre, ou sa largeur ; sa profondeur (`rect`).
+    /// Son diamètre, ou sa longueur ; sa profondeur (`rect`, `radio`).
     pub size: f64,
     pub depth: f64,
+    /// Combien elle est tournée (degrés).
+    pub turn: i16,
     /// L'angle de chaque place autour de la table (degrés).
     pub places: Vec<i16>,
     /// La place du présentateur, à partir de 0.
     pub host: u8,
 }
 
+/// Les places d'une table radio, au plus.
+pub const RADIO: usize = 5;
+
 impl Default for Table {
     fn default() -> Table {
-        Table { shape: "round".into(), size: 2.36, depth: 1.2, places: vec![139, 189, 239, 289], host: 0 }
+        Table { shape: "round".into(), size: 2.36, depth: 1.2, turn: 0, places: vec![139, 189, 239, 289], host: 0 }
     }
 }
 
@@ -100,7 +105,7 @@ pub fn high(v: f64) -> f64 {
     }
 }
 
-fn angle(v: i16) -> i16 {
+pub fn angle(v: i16) -> i16 {
     v.rem_euclid(360)
 }
 
@@ -115,12 +120,16 @@ pub fn clean(s: Set) -> Result<Set, String> {
     };
     let t = s.table;
     let mut table = Table {
-        shape: if ["rect", "none"].contains(&t.shape.as_str()) { t.shape } else { "round".into() },
+        shape: if ["rect", "radio", "none"].contains(&t.shape.as_str()) { t.shape } else { "round".into() },
         size: metres(t.size, 0.4, 8.0),
         depth: metres(t.depth, 0.4, 5.0),
+        turn: angle(t.turn),
         places: t.places.into_iter().take(16).map(angle).collect(),
         host: t.host,
     };
+    if table.shape == "radio" && table.places.len() > RADIO {
+        return Err(format!("{RADIO} people at most at a radio table"));
+    }
     if table.places.is_empty() {
         table.places = vec![180];
     }
@@ -226,6 +235,9 @@ pub mod tests {
         let x = &s.screens[0];
         assert_eq!((x.name.as_str(), x.width, x.x, x.y, x.turn), ("Mur", 12.0, 1.23, 0.0, 270));
         assert!(clean(Set { decor: Decor { file: "../x".into(), ..Decor::default() }, ..Set::default() }).is_err());
+        let radio = |n: usize| clean(Set { table: Table { shape: "radio".into(), turn: -45, places: vec![0; n], ..Table::default() }, ..Set::default() });
+        assert_eq!(radio(5).unwrap().table.turn, 315);
+        assert!(radio(6).is_err());
         // Un studio d'avant a le plateau d'usage.
         assert_eq!(serde_json::from_str::<Set>("{}").unwrap(), Set::default());
     }

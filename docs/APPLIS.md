@@ -1582,9 +1582,9 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
                "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
                        "mics": "" | "cut", "recorders": "" | "copy" | "stop", "screen": "" | "off"},
                "auto": true, "minutes": 30},
-     (depuis le Core 0.5.229 ; et "x", "z", "h" pour chaque caméra, "shape", "x", "y", "z", "aim" pour chaque projecteur :)
+     (depuis le Core 0.5.229 ; et "x", "z", "h" pour chaque caméra, "turn" (degrés, null : vers sa place) depuis le Core 0.5.238, "shape", "x", "y", "z", "aim" pour chaque projecteur :)
      "set": {"decor": {"file": "<id>.glb" | "", "name": "studio.glb", "size": 8400000, "x": 0, "z": 0, "turn": 0},
-             "table": {"shape": "round" | "rect" | "none", "size": 2.36, "depth": 1.2, "places": [139, 189, 239, 289], "host": 0},
+             "table": {"shape": "round" | "rect" | "radio" | "none", "size": 2.36, "depth": 1.2, "turn": 0, "places": [139, 189, 239, 289], "host": 0},
              "screens": [{"id": "e-…", "name": "Mur", "tall": false, "width": 2.7, "x": 0.35, "y": 1.68, "z": -3.3,
                           "turn": 0, "stand": false, "back": "" | "black"}]}}]}
 POST <port><path>   {"studios": […]}         → 2xx

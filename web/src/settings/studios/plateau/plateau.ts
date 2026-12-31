@@ -5,7 +5,7 @@ import * as T from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { around, SIT, type LampKind, type Mood, type TableShape } from './set';
+import { around, radioEdge, radioHole, SIT, type LampKind, type Mood, type TableShape } from './set';
 
 export interface Seat {
   id: string;
@@ -22,6 +22,8 @@ export interface Cam {
   h: number;
   /** La personne qu'elle regarde ('' : tout le monde). */
   to: string;
+  /** Orientée à la main (degrés, 0 : le public) ; null : vers `to`. */
+  turn?: number | null;
 }
 export interface Lamp {
   id: string;
@@ -74,11 +76,13 @@ export interface State {
   pick?: string;
   screen?: string;
   cam?: string;
+  /** La caméra choisie montre son champ, et la poignée qui la tourne. */
+  grip?: boolean;
   beams?: boolean;
   /** Faux : le gril et ses projecteurs ne se voient pas. */
   lamps?: boolean;
 }
-export type Hit = { kind: 'lamp' | 'seat' | 'screen' | 'cam'; id: string };
+export type Hit = { kind: 'lamp' | 'seat' | 'screen' | 'cam' | 'turn'; id: string };
 
 export const CLOTHS = ['#8c2a43', '#2c4a72', '#5b3f8f', '#2f7d68', '#a35a2a', '#3a3f52', '#c9ccd8', '#1b1e29'];
 export const HAIRS = ['#1d1613', '#3b2219', '#7b5128', '#c79a5b', '#8f3f22', '#b9bcc6'];
@@ -97,6 +101,48 @@ const M = {
   leg: mat('#20232e', 0.9),
   paper: mat('#e8eaf2', 0.9),
 };
+let oak: T.MeshStandardMaterial | null = null;
+/** Le bois clair d'une table radio, ses lames en travers. */
+function light(): T.MeshStandardMaterial {
+  if (oak) return oak;
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#d9cbb6';
+  g.fillRect(0, 0, 512, 512);
+  let n = 7;
+  const some = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(${some() > 0.5 ? '255,248,235' : '150,122,92'},${0.05 + some() * 0.1})`;
+    g.fillRect(some() * 512 - 90, some() * 512, 90 + some() * 330, 1 + some() * 5);
+  }
+  g.fillStyle = 'rgba(110,88,64,.28)';
+  for (const y of [0, 128, 256, 384]) g.fillRect(0, y, 512, 1.5);
+  const map = new T.CanvasTexture(c);
+  map.colorSpace = T.SRGBColorSpace;
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.anisotropy = 8;
+  oak = new T.MeshStandardMaterial({ map, roughness: 0.58 });
+  kept.add(oak);
+  return oak;
+}
+/** Un contour aux angles arrondis (un rayon par angle). */
+function smooth<P extends T.Path>(p: P, l: [number, number][], r: number[]): P {
+  const at = (i: number) => l[(i + l.length) % l.length];
+  l.forEach(([x, z], i) => {
+    const cut = ([u, v]: [number, number]) => {
+      const d = Math.hypot(u - x, v - z);
+      const k = Math.min(r[i], d / 2.1) / d;
+      return [x + (u - x) * k, z + (v - z) * k] as const;
+    };
+    const [a, b] = [cut(at(i - 1)), cut(at(i + 1))];
+    if (i) p.lineTo(a[0], a[1]);
+    else p.moveTo(a[0], a[1]);
+    p.quadraticCurveTo(x, z, b[0], b[1]);
+  });
+  p.closePath();
+  return p;
+}
 /** Les matières partagées ne se jettent pas avec un objet. */
 const kept = new Set<T.Material>(Object.values(M));
 const shade = <O extends T.Object3D>(o: O, cast = true, get = true) => {
@@ -410,24 +456,49 @@ export class Plateau {
     if (this.rug) drop(this.rug);
     const g = (this.table = new T.Group());
     const rug = (this.rug = new T.Group());
-    const r = Math.max(t.size, t.shape === 'rect' ? Math.hypot(t.size, t.depth) : 0) / 2;
+    const r = Math.max(t.size, t.shape === 'rect' || t.shape === 'radio' ? Math.hypot(t.size, t.depth) : 0) / 2;
+    const flat = new T.Group();
+    flat.rotation.y = (-(t.turn ?? 0) * Math.PI) / 180;
+    g.add(flat);
     if (t.shape === 'round') {
       add(g, cyl(r, 0.045, r, 96), M.top, 0, 0.735, 0);
       add(g, cyl(r - 0.02, 0.05, r + 0.012, 96), M.wood, 0, 0.695, 0);
       add(g, cyl(r * 0.42, 0.62, r * 0.25, 64), M.wood, 0, 0.38, 0);
       add(g, cyl(r * 0.52, 0.04, r * 0.5, 64), M.dark, 0, 0.07, 0);
     } else if (t.shape === 'rect') {
-      add(g, box(t.size, 0.045, t.depth, 0.02), M.top, 0, 0.735, 0);
-      add(g, box(t.size - 0.03, 0.05, t.depth - 0.03, 0.02), M.wood, 0, 0.695, 0);
-      for (const x of [-1, 1]) add(g, box(0.09, 0.64, t.depth * 0.62, 0.03), M.wood, (t.size / 2 - 0.3) * x, 0.37, 0);
-      add(g, box(t.size - 0.6, 0.3, 0.05), M.wood, 0, 0.5, 0);
+      add(flat, box(t.size, 0.045, t.depth, 0.02), M.top, 0, 0.735, 0);
+      add(flat, box(t.size - 0.03, 0.05, t.depth - 0.03, 0.02), M.wood, 0, 0.695, 0);
+      for (const x of [-1, 1]) add(flat, box(0.09, 0.64, t.depth * 0.62, 0.03), M.wood, (t.size / 2 - 0.3) * x, 0.37, 0);
+      add(flat, box(t.size - 0.6, 0.3, 0.05), M.wood, 0, 0.5, 0);
+    } else if (t.shape === 'radio') {
+      const [l, d] = [t.size, t.depth];
+      const top = smooth(new T.Shape(), radioEdge(t), [0.03, 0.05, 0.24, 0.24, 0.05, 0.03].map((x) => (x * d) / 1.7));
+      const hole = radioHole(t);
+      top.holes.push(smooth(new T.Path(), hole, [0.02, 0.07, 0.07, 0.02]));
+      const geo = new T.ExtrudeGeometry(top, { depth: 0.05, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 20 });
+      geo.rotateX(Math.PI / 2);
+      add(flat, geo, light(), 0, 0.753, 0);
+      // Le bac au milieu, puis ce qui la porte : la baie au grand bout, deux caissons, deux pieds.
+      const [w, e] = [hole[2][0] - hole[0][0], hole[2][1] - hole[0][1]];
+      const tray = new T.ExtrudeGeometry(smooth(new T.Shape(), hole.map(([x, z]) => [x * 1.06, z * 1.12]), [0.02, 0.05, 0.05, 0.02]), { depth: 0.02, bevelEnabled: false });
+      tray.rotateX(Math.PI / 2);
+      add(flat, tray, M.dark, 0, 0.56, 0);
+      hole.forEach(([x, z], i) => {
+        const [u, v] = hole[(i + 1) % 4];
+        const side = add(flat, box(Math.hypot(u - x, v - z) + 0.02, 0.17, 0.02, 0.004), M.dark, ((x + u) / 2) * 1.03, 0.635, ((z + v) / 2) * 1.05);
+        side.rotation.y = -Math.atan2(v - z, u - x);
+      });
+      add(flat, box(0.2 * l, 0.63, 0.36 * d, 0.01), M.dark, -0.34 * l, 0.36, 0);
+      add(flat, box(0.13 * l, 0.5, 0.2 * d, 0.01), M.dark, hole[0][0] + w * 0.62, 0.3, e * 0);
+      add(flat, box(0.1 * l, 0.63, 0.18 * d, 0.01), M.dark, 0.39 * l, 0.36, 0);
+      for (const z of [-1, 1]) add(flat, cyl(0.036, 0.66), M.dark, -0.05 * l, 0.37, 0.32 * d * z);
     }
     if (t.shape !== 'none') {
       const glass = new T.MeshPhysicalMaterial({ color: '#dfe8ff', roughness: 0.05, transparent: true, opacity: 0.35 });
       for (const s of seats.filter((k) => !k.empty && !k.remote)) {
-        const p = around(t, s.at + 17, -0.36);
+        const p = around(t, s.at + (t.shape === 'radio' ? 9 : 17), t.shape === 'radio' ? -0.22 : -0.36);
         add(g, cyl(0.032, 0.11, 0.038), glass, p.x, 0.815, p.z);
-        const q = around(t, s.at - 9, -0.38);
+        const q = around(t, s.at - (t.shape === 'radio' ? 5 : 9), t.shape === 'radio' ? -0.2 : -0.38);
         add(g, box(0.21, 0.008, 0.29, 0.003), M.paper, q.x, 0.763, q.z).rotation.y = Math.PI / 2 - ((s.at - 9) * Math.PI) / 180;
       }
     }
@@ -519,8 +590,9 @@ export class Plateau {
   private camera(c: Cam) {
     const tally = new T.MeshStandardMaterial({ color: '#333', emissive: '#ff3355', emissiveIntensity: 0 });
     const g = shade(camera(c.h, tally));
-    const to = this.head(c.to);
     const from = V(c.x, c.h + 0.17, c.z);
+    const turn = ((c.turn ?? 0) * Math.PI) / 180;
+    const to = c.turn == null ? this.head(c.to) : V(c.x + Math.sin(turn) * 3, Math.min(1.2, c.h + 0.1), c.z + Math.cos(turn) * 3);
     g.position.set(c.x, 0, c.z);
     g.rotation.y = Math.atan2(to.x - c.x, to.z - c.z);
     g.getObjectByName('body')!.rotation.x = -Math.atan2(to.y - from.y, Math.hypot(to.x - from.x, to.z - from.z));
@@ -535,6 +607,16 @@ export class Plateau {
     cone.lookAt(to);
     cone.visible = false;
     g.userData = { kind: 'cam', id: c.id };
+    // La poignée qui la tourne, au sol devant elle.
+    const grip = new T.Group();
+    grip.name = 'grip';
+    const ink = new T.MeshBasicMaterial({ color: '#98a7ff', toneMapped: false });
+    add(grip, box(0.02, 0.008, 0.62, 0.003), ink, 0, 0.066, 0.72);
+    add(grip, cyl(0.085, 0.03), ink, 0, 0.075, 1.08);
+    add(grip, cyl(0.2, 0.08), new T.MeshBasicMaterial({ visible: false }), 0, 0.075, 1.08);
+    grip.userData = { kind: 'turn', id: c.id };
+    grip.visible = false;
+    g.add(grip);
     // De quoi la prendre au doigt.
     add(g, cyl(0.24, c.h + 0.3), new T.MeshBasicMaterial({ visible: false }), 0, (c.h + 0.3) / 2, 0);
     this.scene.add(cone, g);
@@ -775,7 +857,12 @@ export class Plateau {
     for (const x of this.cams.values()) {
       const on = st.air === x.c.id;
       x.tally.emissiveIntensity = on ? 3 : 0;
-      x.cone.visible = on;
+      const held = !!st.grip && st.cam === x.c.id;
+      x.cone.visible = on || held;
+      const { c, v } = (x.cone.material as T.ShaderMaterial).uniforms;
+      c.value.set(held ? '#8f9dff' : '#ff4d6a');
+      v.value = held ? 3 : 1;
+      x.g.getObjectByName('grip')!.visible = held;
       (x.ring.material as T.MeshBasicMaterial).opacity = st.cam === x.c.id ? 0.95 : 0;
     }
   }
@@ -826,7 +913,10 @@ export class Plateau {
   hit(x: number, y: number): Hit | null {
     const all: T.Object3D[] = [this.seats, this.cams, this.screens, this.lit].flatMap((m) => [...m.values()].map((k) => k.g)).filter((g) => g.visible);
     for (const h of this.ray(x, y).intersectObjects(all, true)) {
-      for (let o: T.Object3D | null = h.object; o; o = o.parent) if (o.userData.kind) return o.userData as Hit;
+      for (let o: T.Object3D | null = h.object; o; o = o.parent) {
+        if (!o.visible) break;
+        if (o.userData.kind) return o.userData as Hit;
+      }
     }
     return null;
   }

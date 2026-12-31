@@ -79,7 +79,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
     <div className={`acc grp sd ${tab}`}>
       <nav className="acc-groups" aria-label="Studios">
         {list.map((x) => (
-          <div key={x.id} role="button" tabIndex={0} className={`acc-group${x === s ? ' on' : ''}`} onClick={() => setSel(x.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setSel(x.id)} onContextMenu={(e) => menu(e, x)}>
+          <div key={x.id} role="button" tabIndex={0} data-tip={unlinked(x) ? `${x.name}, ${tn(unlinked(x), '{n} to link', '{n} to link')}` : x.name} className={`acc-group${x === s ? ' on' : ''}${unlinked(x) ? ' todo' : ''}`} onClick={() => setSel(x.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setSel(x.id)} onContextMenu={(e) => menu(e, x)}>
             <span className="acc-group-av">{x.number}</span>
             <span className="acc-group-txt">
               <b>{x.name}</b>
@@ -115,6 +115,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
                 { id: 'allumage', label: t('Start and end') },
               ]}
             />
+            <IconButton tip={t('More')} ghost icon={<Ellipsis size={16} />} onClick={(e: React.MouseEvent) => menu(e, s)} />
           </div>
           {tab === 'reglages' && <Place s={s} p={p} edit={edit} live={live.data} saved={saved} all={doc.studios} g={graph.data} />}
           {tab === 'audio' && <AudioTab s={s} edit={edit} g={graph.data} saved={saved} />}

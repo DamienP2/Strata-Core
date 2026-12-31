@@ -4,7 +4,7 @@ import type { ComponentType } from 'react';
 import { Armchair, AudioLines, HardDrive, Laptop, Layers, Minus, Monitor, Phone, Plus, Video } from 'lucide-react';
 import { confirmDialog, t, tn } from '@strata/ui';
 import type { Graph } from '../routing/model';
-import { callOf, countOf, dropMics, LINE_NAME, linesOf, losing, MOST, newId, type Gear, type LineKind, type StudioDoc } from './model';
+import { callOf, countOf, dropMics, LINE_NAME, linesOf, losing, mostOf, newId, type Gear, type LineKind, type StudioDoc } from './model';
 import { setPlaces } from './Set';
 import { screenSpot } from './plateau/set';
 
@@ -89,7 +89,7 @@ export function Equipment({ s, all, edit, g }: { s: StudioDoc; all: StudioDoc[];
                 <Minus size={16} />
               </button>
               <strong>{n}</strong>
-              <button type="button" aria-label={t('One more: {name}', { name: label() })} disabled={n >= MOST[id]} onClick={() => edit((x) => more(x, id, g, taken))}>
+              <button type="button" aria-label={t('One more: {name}', { name: label() })} disabled={n >= mostOf(s, id)} onClick={() => edit((x) => more(x, id, g, taken))}>
                 <Plus size={16} />
               </button>
             </div>
