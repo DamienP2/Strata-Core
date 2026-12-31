@@ -12,7 +12,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{name, valid_id, Studio};
+use super::{
+    gear::{self, Net},
+    name, valid_id, Studio,
+};
 
 /// Le plus gros décor.
 pub const MOST: u64 = 60 << 20;
@@ -75,6 +78,7 @@ pub struct Screen {
     pub stand: bool,
     /// Ce qu'il montre au repos : vide, le fond de l'émission ; `black`, rien.
     pub back: String,
+    pub net: Net,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -143,7 +147,18 @@ pub fn clean(s: Set) -> Result<Set, String> {
             return Err("a screen has its own id".into());
         }
         let back = if x.back == "black" { x.back } else { String::new() };
-        screens.push(Screen { back, name: name(&x.name)?, width: metres(x.width, 0.2, 12.0), x: at(x.x), y: high(x.y), z: at(x.z), turn: angle(x.turn), ..x });
+        let net = gear::net(x.net)?;
+        screens.push(Screen {
+            back,
+            net,
+            name: name(&x.name)?,
+            width: metres(x.width, 0.2, 12.0),
+            x: at(x.x),
+            y: high(x.y),
+            z: at(x.z),
+            turn: angle(x.turn),
+            ..x
+        });
     }
     Ok(Set { decor, table, screens })
 }

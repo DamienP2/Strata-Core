@@ -248,6 +248,11 @@ fn fetch(a: &Installed, path: &str, who: &Who) -> Option<Vec<Input>> {
     let mut seen = std::collections::HashSet::new();
     l.retain(|i| seen.insert(i.id.clone()));
     l.truncate(200);
+    if a.manifest.id == "air" {
+        // Les entrées de Strata Air sont ses recorders : ils écrivent des fichiers, rien n'en repart. Un studio peut lire
+        // une voie d'Air et en faire enregistrer une autre.
+        l.iter_mut().for_each(|i| i.monitor = true);
+    }
     Some(l)
 }
 

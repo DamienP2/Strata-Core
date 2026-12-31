@@ -3,7 +3,7 @@
 // Routage) et ce qu'« Enregistrer » envoie.
 import type { Graph, LinkBody } from '../routing/model';
 import { misplaced } from './fixtures.ts';
-import type { FixtureDoc, SetDoc } from './plateau/set';
+import type { FixtureDoc, Net, SetDoc } from './plateau/set';
 
 export type CamKind = 'ptz' | 'fixed';
 export type ControlKind = 'tablet' | 'touch' | 'deck';
@@ -39,9 +39,12 @@ export interface Mixer {
 }
 export interface Recorder {
   id: string;
-  /** `mixer` : l'enregistrement du mélangeur lui-même. */
-  kind: 'hyperdeck' | 'mixer';
+  /** `air` : une voie de Strata Air ; `mixer` : l'enregistrement du mélangeur lui-même. */
+  kind: 'air' | 'hyperdeck' | 'mixer';
   name: string;
+  /** La voie d'Air, et son profil ('' : le sien). */
+  channel: string;
+  profile: string;
   address: string;
   user: string;
   password: string;
@@ -50,11 +53,53 @@ export interface Recorder {
   /** La sortie AUX de l'ATEM qui l'alimente (0 : son câble ne change pas). */
   aux: number;
 }
+/** Un player ; son image arrive par l'entrée (`lines`) qui porte son identifiant. */
+export interface Player {
+  id: string;
+  kind: 'air' | 'hyperdeck' | 'vmix';
+  name: string;
+  channel: string;
+  address: string;
+  user: string;
+  password: string;
+}
+/** Un serveur de fichiers, et ce que le studio y fait. */
+export interface Depot {
+  server: string;
+  read: boolean;
+  write: boolean;
+  dir: string;
+}
+/** Les habillages de Graphics que le studio peut prendre : tous, ou ces modèles, dans ces zones. */
+export interface Dress {
+  all: boolean;
+  templates: string[];
+  every: boolean;
+  layers: string[];
+}
+export interface Ai {
+  on: boolean;
+  direct: boolean;
+  speech: boolean;
+  chapters: boolean;
+  questions: boolean;
+  provider: string;
+  model: string;
+  mcp: string[];
+  /** Un assistant de l'extérieur lit le studio, avec cette clé. */
+  open: boolean;
+  key: string;
+}
 export type What = 'pgm' | 'mp3' | 'clean' | 'cams' | 'mics' | 'vertical';
 export interface Store {
   server: string;
   dir: string;
   records: What[];
+  servers: Depot[];
+  verify: boolean;
+  /** En jours (0 : toujours) : les rushes, le reste. */
+  rushes: number;
+  films: number;
 }
 export interface Scene {
   id: string;
@@ -103,7 +148,9 @@ export interface Moment {
   mixer: string;
   mics: string;
   recorders: string;
+  players: string;
   screen: string;
+  walls: string;
 }
 export interface Power {
   on: Moment;
@@ -112,7 +159,7 @@ export interface Power {
   minutes: number;
 }
 /** Une entrée prévue en plus des caméras. */
-export type LineKind = 'audio' | 'call' | 'graphics' | 'other';
+export type LineKind = 'audio' | 'call' | 'graphics' | 'player' | 'other';
 export interface Line {
   id: string;
   kind: LineKind;
@@ -152,6 +199,11 @@ export interface Studio {
   mixer: Mixer;
   store: Store;
   recorders: Recorder[];
+  players: Player[];
+  /** La commande de l'écran de contrôle par le réseau. */
+  back: Net;
+  dress: Dress;
+  ai: Ai;
   lights: Lights;
   power: Power;
   set: SetDoc;
@@ -173,6 +225,8 @@ export interface StudioDoc extends Omit<Studio, 'cameras' | 'lines'> {
   output: string;
   /** La source de chacun ('' : rien). */
   extra: Record<Extra, string>;
+  /** Ce que le studio envoie : la destination (ou l'entrée de Strata Call) → son canal. */
+  sends: Record<string, string>;
 }
 export interface StudiosDoc {
   studios: StudioDoc[];
@@ -212,12 +266,16 @@ export interface Plug {
 export const camPort = (app: string, cam: string) => `i:${app}/${cam}`;
 
 const HOME = 'studio';
+/** Le port d'un canal du studio : `pgm`, `clean`, `set-…`. */
+export const chanPort = (app: string, studio: string, ch: string) => `o:${app}/ch:${studio === HOME ? '' : `${studio}.`}${ch}`;
 /** Le port d'un retour du mélangeur. */
 export const extraPort = (app: string, studio: string, k: Extra) => camPort(app, studio === HOME ? k : `${studio}-${k}`);
 /** Le studio a ces entrées. */
 const has = (x: Studio | StudioDoc) => !!x.mixer.kind;
 
 export const noDecor = (): SetDoc['decor'] => ({ file: '', name: '', size: 0, x: 0, z: 0, turn: 0 });
+export const noNet = (): Net => ({ on: false, brand: '', address: '', key: '', input: '' });
+export const noAi = (): Ai => ({ on: true, direct: true, speech: true, chapters: false, questions: false, provider: '', model: '', mcp: [], open: false, key: '' });
 /** Un studio neuf. */
 export const blank = (id: string, number: number, name: string): StudioDoc => ({
   id,
@@ -229,18 +287,23 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   controls: [],
   screen: 'web',
   mixer: { kind: '', address: '', inputs: [] },
-  store: { server: '', dir: '', records: ['pgm', 'mp3', 'clean', 'cams', 'mics'] },
+  store: { server: '', dir: '', records: ['pgm', 'mp3', 'clean', 'cams', 'mics'], servers: [], verify: true, rushes: 0, films: 0 },
   recorders: [],
+  players: [],
+  back: noNet(),
+  dress: { all: true, templates: [], every: true, layers: [] },
+  ai: noAi(),
   lights: { kind: '', address: '', port: 0, protocol: '', multicast: false, priority: 0, fixtures: [], off: '', scenes: [] },
   power: {
-    on: { lights: 'show', cameras: 'on', mixer: '', mics: 'open', recorders: 'check', screen: 'on' },
-    off: { lights: 'off', cameras: 'standby', mixer: '', mics: 'cut', recorders: 'copy', screen: 'off' },
+    on: { lights: 'show', cameras: 'on', mixer: '', mics: 'open', recorders: 'check', players: 'cue', screen: 'on', walls: 'on' },
+    off: { lights: 'off', cameras: 'standby', mixer: '', mics: 'cut', recorders: 'copy', players: 'stop', screen: 'off', walls: 'off' },
     auto: true,
     minutes: 30,
   },
   set: { decor: noDecor(), table: { shape: 'round', size: 2.36, depth: 1.2, places: [139, 189, 239, 289], host: 0 }, screens: [] },
   output: '',
   extra: { mpgm: '', mclean: '' },
+  sends: {},
 });
 
 /** Donne cette place à une entrée du mélangeur : ce qu'elle porte n'est plus ailleurs, sauf les micros. */
@@ -271,6 +334,17 @@ export function othersOf(g: Graph, app: string, s: StudioDoc): { id: string; nam
   });
 }
 
+/** Les canaux d'un studio dans le Routage. */
+export function outsOf(g: Graph, app: string, studio: string): { port: string; id: string; name: string; audio: boolean }[] {
+  const n = g.nodes.find((x) => x.type === 'plugin' && x.plugin === app && x.block === studio);
+  return n?.type === 'plugin' ? n.outputs.map((o) => ({ port: o.port, id: o.id.replace(/^.*\./, ''), name: o.name, audio: o.kind === 'channel' && !!o.audio })) : [];
+}
+/** Ce que chaque canal du studio alimente ; l'écran de contrôle a sa sortie à lui (`output`), un recorder d'Air suit son réglage. */
+function sendsOf(g: Graph, app: string, studio: string): Record<string, string> {
+  const own = new Set(outsOf(g, app, studio).filter((o) => o.id !== 'screen').map((o) => o.port));
+  return Object.fromEntries(g.links.filter((l) => own.has(l.from) && l.kind !== 'reader' && (l.to.startsWith('d:') || l.to.startsWith('i:call/'))).map((l) => [l.to, l.from]));
+}
+
 export function docOf(s: StudiosState, g: Graph): StudiosDoc {
   const app = s.app ?? '';
   const from = (to: string) => g.links.find((l) => l.to === to && l.kind !== 'reader')?.from ?? '';
@@ -279,6 +353,12 @@ export function docOf(s: StudiosState, g: Graph): StudiosDoc {
       const out = screenPort(g, app, x.id);
       return {
         ...x,
+        // Un Core d'avant ces réglages.
+        players: x.players ?? [],
+        back: x.back ?? noNet(),
+        dress: x.dress ?? { all: true, templates: [], every: true, layers: [] },
+        ai: x.ai ?? noAi(),
+        sends: sendsOf(g, app, x.id),
         cameras: x.cameras.map((c) => ({ ...c, source: from(camPort(app, c.id)) })),
         lines: x.lines?.map((l) => ({ ...l, source: from(camPort(app, l.id)) })) ?? null,
         mics: x.mics ?? [],
@@ -293,7 +373,7 @@ export function docOf(s: StudiosState, g: Graph): StudiosDoc {
 
 /** Ce que le Core garde d'un studio de la page. */
 export const bodyOf = (d: StudiosDoc): Studio[] =>
-  d.studios.map(({ output: _o, extra: _e, cameras, lines, ...x }) => ({
+  d.studios.map(({ output: _o, extra: _e, sends: _d, cameras, lines, ...x }) => ({
     ...x,
     name: x.name.trim(),
     cameras: cameras.map(({ source: _s, ...c }) => ({ ...c, name: c.name.trim() })),
@@ -302,20 +382,15 @@ export const bodyOf = (d: StudiosDoc): Studio[] =>
 
 // ---------- L'équipement ----------
 
-/** Une table radio n'a que cinq places. */
-export const mostOf = (s: StudioDoc, k: Gear) => (k === 'places' && s.set.table.shape === 'radio' ? 5 : MOST[k]);
-export type Gear = 'cameras' | 'audio' | 'call' | 'graphics' | 'places' | 'other' | 'screens' | 'recorders';
-export const LINE_NAME: Record<LineKind, string> = { audio: 'Audio input {n}', call: 'Call {n}', graphics: 'Graphics {n}', other: 'Source {n}' };
+export type Gear = 'cameras' | 'audio' | 'call' | 'graphics' | 'player' | 'other' | 'screens' | 'recorders';
+export const LINE_NAME: Record<LineKind, string> = { audio: 'Audio input {n}', call: 'Call {n}', graphics: 'Graphics {n}', player: 'Player {n}', other: 'Source {n}' };
 /** Au plus, de chaque. */
-export const MOST: Record<Gear, number> = { cameras: 32, audio: 16, call: 8, graphics: 8, places: 12, other: 12, screens: 8, recorders: 8 };
+export const MOST: Record<Gear, number> = { cameras: 32, audio: 16, call: 8, graphics: 8, player: 8, other: 12, screens: 8, recorders: 8 };
 
 export const linesOf = (s: StudioDoc, k: LineKind) => (s.lines ?? []).filter((l) => l.kind === k);
-/** Ce qui est prévu et n'a pas de source. */
-export const unlinked = (s: StudioDoc) => [...s.cameras, ...(s.lines ?? [])].filter((x) => !x.source).length;
 
 export function countOf(s: StudioDoc, k: Gear): number {
   if (k === 'cameras' || k === 'recorders') return s[k].length;
-  if (k === 'places') return s.set.table.places.length;
   return k === 'screens' ? s.set.screens.length : linesOf(s, k).length;
 }
 
@@ -326,11 +401,14 @@ export function losing(s: StudioDoc, k: Gear, usual: (n: number) => string): str
     const c = s.cameras[n - 1];
     return c && (c.source || c.address || c.h || c.name !== usual(n)) ? c.name : null;
   }
-  if (k === 'places') return s.mics[n - 1]?.input ? usual(n) : null;
   if (k === 'screens') return s.set.screens[n - 1]?.name ?? null;
   if (k === 'recorders') {
     const r = s.recorders[n - 1];
-    return r && (r.address || r.kind === 'mixer' || r.name !== usual(n)) ? r.name : null;
+    return r && (r.address || r.channel || r.kind === 'mixer' || r.name !== usual(n)) ? r.name : null;
+  }
+  if (k === 'player') {
+    const p = s.players[n - 1];
+    return p && (p.address || p.channel || p.name !== usual(n)) ? p.name : null;
   }
   const l = linesOf(s, k)[n - 1];
   return l && (l.source || l.name !== usual(n) || s.mics.some((m) => m.input === l.id)) ? l.name : null;
@@ -362,17 +440,66 @@ export const voices = (l: Pick<Line, 'first' | 'last'>, most: number): number[] 
 /** Le canal de Strata Call derrière ce port (`o:call/ch:2` : « 2 »). */
 export const callOf = (port: string | undefined) => /^o:call\/ch:([^/]+)$/.exec(port ?? '')?.[1] ?? '';
 
+// ---------- Les onglets ----------
+
+export type StudioTab = 'reglages' | 'cameras' | 'calls' | 'graphics' | 'players' | 'recorders' | 'audio' | 'melangeur' | 'ecrans' | 'plateau' | 'lumieres' | 'stockage' | 'ia';
+/** Le player n'a pas encore de quoi jouer ; l'enregistreur, de quoi enregistrer. */
+export const bareDevice = (d: { kind: string; channel: string; address: string }) => (d.kind === 'air' ? !d.channel : d.kind !== 'mixer' && !d.address);
+/** Ce qui est prévu dans chaque onglet et pas encore branché. */
+export function todo(s: StudioDoc): Partial<Record<StudioTab, number>> {
+  const bare = (l: { source: string }[]) => l.filter((x) => !x.source).length;
+  return {
+    cameras: bare(s.cameras) + bare(linesOf(s, 'other')),
+    calls: bare(linesOf(s, 'call')),
+    graphics: bare(linesOf(s, 'graphics')),
+    players: s.players.filter((p) => bareDevice(p) || !(linesOf(s, 'player').find((l) => l.id === p.id)?.source || s.mixer.inputs.some((x) => x.what === `deck:${p.id}`))).length,
+    recorders: s.recorders.filter(bareDevice).length,
+    audio: bare(linesOf(s, 'audio')),
+  };
+}
+export const unlinked = (s: StudioDoc) => Object.values(todo(s)).reduce((a, b) => a + b, 0);
+
+/** Un player arrive ou s'en va avec l'entrée où arrive son image. */
+export function addPlayer(s: StudioDoc, name: string) {
+  const id = newId('p');
+  s.players.push({ id, kind: 'air', name, channel: '', address: '', user: '', password: '' });
+  s.lines = [...(s.lines ?? []), { id, kind: 'player', name, first: 0, last: 0, source: '' }];
+}
+export function dropPlayer(s: StudioDoc) {
+  const p = s.players.pop();
+  s.lines = (s.lines ?? []).filter((l) => l.id !== p?.id);
+  s.mixer.inputs = s.mixer.inputs.filter((x) => x.what !== `deck:${p?.id}`);
+}
+/** Ses réglages, et son entrée : le même nom ; une voie d'Air donne aussi l'image. */
+export function setPlayer(s: StudioDoc, id: string, fn: (p: Player) => void) {
+  const p = s.players.find((x) => x.id === id);
+  const l = s.lines?.find((x) => x.id === id);
+  if (!p) return;
+  const was = `${p.kind} ${p.channel}`;
+  fn(p);
+  if (!l) return;
+  if (p.name.trim()) l.name = p.name;
+  if (p.kind === 'air' && was !== `${p.kind} ${p.channel}`) l.source = p.channel ? `o:air/ch:${p.channel}` : '';
+  if (p.kind !== 'air' && l.source.startsWith('o:air/')) l.source = '';
+}
+
 /** Ce qui manque avant d'enregistrer (null : rien). */
 export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | 'channels' | 'cue' | null {
   const l = d.studios;
   if (l.some((x) => !Number.isInteger(x.number) || x.number < 1 || x.number > 999)) return 'number';
   if (new Set(l.map((x) => x.number)).size !== l.length) return 'numbers';
-  if (l.some((x) => !x.name.trim() || [...x.cameras, ...(x.lines ?? []), ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes, ...x.set.screens].some((c) => !c.name.trim()))) return 'name';
+  if (l.some((x) => !x.name.trim() || [...x.cameras, ...(x.lines ?? []), ...x.controls, ...x.recorders, ...x.players, ...x.lights.fixtures, ...x.lights.scenes, ...x.set.screens].some((c) => !c.name.trim()))) return 'name';
   if (new Set(l.map((x) => x.name.trim().toLowerCase())).size !== l.length) return 'names';
   if (l.some((x) => x.lights.kind === 'node' && x.lights.fixtures.some((f) => misplaced(f, x.lights.fixtures)))) return 'channels';
   if (l.some((x) => ['ma3', 'cuecore'].includes(x.lights.kind) && x.lights.scenes.some((c) => !c.cue || !c.sequence))) return 'cue';
   return null;
 }
+
+/** Ce qu'enregistre un recorder du studio, dans le Routage. */
+const taped = (x: StudioDoc | undefined, r: Recorder, app: string) => (r.records === 'pgm' || r.records === 'clean' ? chanPort(app, x?.id ?? '', r.records) : (x?.cameras.find((c) => c.id === r.records)?.source ?? ''));
+/** Les voies d'Air qui enregistrent et que rien n'alimente (une source coupée puis revenue, un lien refusé). */
+export const idleTapes = (d: StudiosDoc, g: Graph, app: string): LinkBody[] =>
+  d.studios.flatMap((x) => x.recorders.filter((r) => r.kind === 'air' && r.channel && !g.links.some((l) => l.to === `i:air/${r.channel}`)).map((r) => ({ to: `i:air/${r.channel}`, from: taped(x, r, app) }))).filter((l) => l.from);
 
 /** Les liens du Routage à faire ensuite : la source de chaque caméra, la sortie de l'écran de contrôle. */
 export function linksOf(next: StudiosDoc, base: StudiosDoc, app: string, screen: (studio: string) => string): LinkBody[] {
@@ -383,6 +510,14 @@ export function linksOf(next: StudiosDoc, base: StudiosDoc, app: string, screen:
     for (const c of inputs(x)) if (c.source !== (was.get(c.id) ?? '')) out.push({ to: camPort(app, c.id), from: c.source });
     const before = base.studios.find((y) => y.id === x.id);
     for (const k of EXTRAS) if (has(x) && x.extra[k] !== (before?.extra[k] ?? '')) out.push({ to: extraPort(app, x.id, k), from: x.extra[k] });
+    // Ce qu'il envoie, et ce que reçoivent ses recorders d'Air.
+    const had = before?.sends ?? {};
+    for (const to of new Set([...Object.keys(had), ...Object.keys(x.sends)])) if ((x.sends[to] ?? '') !== (had[to] ?? '')) out.push({ to, from: x.sends[to] ?? '' });
+    for (const r of x.recorders.filter((y) => y.kind === 'air' && y.channel)) {
+      const o = before?.recorders.find((y) => y.id === r.id && y.kind === 'air' && y.channel === r.channel);
+      const from = taped(x, r, app);
+      if (from && (!o || taped(before, o, app) !== from)) out.push({ to: `i:air/${r.channel}`, from });
+    }
     const old = before?.output ?? '';
     const now = x.screen === 'output' ? x.output : '';
     if (old === now) continue;

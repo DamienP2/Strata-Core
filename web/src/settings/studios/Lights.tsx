@@ -7,7 +7,7 @@ import { Button, confirmDialog, Dropdown, Field, IconButton, Segmented, Switch, 
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { canColor, canWhite, COLOR, CUSTOM, last, lookOf, misplaced, MODELS, modelOf, noLights, pieces, range, room, shade, tint, universes } from './fixtures';
-import { Seen } from './Gear';
+import { Seen } from './parts';
 import { decorUrl, extras, looksAt, Metres } from './Set';
 import { kindOf, lampSpot, modelOf as setOf, moodOf, placedLamps } from './plateau/set';
 import { Stage3D } from './plateau/Stage3D';

@@ -29,6 +29,8 @@ use super::{capture, st2110};
 pub const WIDTH: u32 = 480;
 /// Une image par seconde au plus.
 const EVERY: Duration = Duration::from_millis(900);
+/// Plusieurs aperçus dans une page (`?live=quick`) : petits, une dizaine d'images par seconde, sans connexion gardée.
+const QUICK: Duration = Duration::from_millis(90);
 /// En direct : la largeur au plus (1080 : 960 × 540, 720 : entier, UHD : 1280 × 720).
 const LIVE_WIDTH: u32 = 1280;
 /// En direct : l'image déjà faite sert à ceux qui la demandent en même temps.
@@ -60,6 +62,8 @@ impl Feed {
 thread_local! {
     /// Une image demandée par un aperçu en direct (`fast`) : refaite plus souvent.
     static FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Une image demandée par une page qui en montre plusieurs.
+    static OFTEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Fait `f` (qui lit un aperçu) en direct : il attend la prochaine image de la source.
@@ -102,7 +106,15 @@ where
     ([(header::CONTENT_TYPE, "multipart/x-mixed-replace; boundary=frame"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(body)).into_response()
 }
 
-/// `?live=1` : l'aperçu en direct (MJPEG) au lieu d'une image.
+/// Une image (petite, une par seconde), la même plus souvent, ou le MJPEG en direct.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pace {
+    Still,
+    Often,
+    Live,
+}
+
+/// `?live=1` : l'aperçu en direct (MJPEG) au lieu d'une image ; `?live=quick` : une image, refaite plus souvent.
 #[derive(serde::Deserialize, Default)]
 pub struct LiveQuery {
     #[serde(default)]
@@ -110,21 +122,32 @@ pub struct LiveQuery {
 }
 
 impl LiveQuery {
-    pub fn on(&self) -> bool {
-        self.live.as_deref().is_some_and(|v| v != "0" && v != "false")
+    pub fn on(&self) -> Pace {
+        match self.live.as_deref() {
+            None | Some("0" | "false") => Pace::Still,
+            Some("quick") => Pace::Often,
+            _ => Pace::Live,
+        }
     }
 }
 
 /// La réponse d'une adresse d'aperçu : une image (404 sans image), ou le MJPEG en direct.
-pub async fn answer<F>(live: bool, frame: F) -> crate::api::ApiResult<axum::response::Response>
+pub async fn answer<F>(pace: Pace, frame: F) -> crate::api::ApiResult<axum::response::Response>
 where
     F: Fn() -> Result<Arc<Vec<u8>>, String> + Send + Sync + 'static,
 {
     use axum::{http::header, response::IntoResponse};
-    if live {
+    if pace == Pace::Live {
         return Ok(mjpeg(frame));
     }
-    let j = crate::api::blocking(frame).await?.map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
+    let j = crate::api::blocking(move || {
+        OFTEN.set(pace == Pace::Often);
+        let r = frame();
+        OFTEN.set(false);
+        r
+    })
+    .await?
+    .map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone()).into_response())
 }
 
@@ -144,6 +167,7 @@ impl Previews {
     /// Refait au plus tous les `EVERY` : une image faite sert à tous ceux qui la demandent dans ce délai.
     pub fn jpeg(&self, key: &str, make: impl FnOnce() -> Feed) -> Result<Arc<Vec<u8>>, String> {
         let live = FAST.get();
+        let every = if OFTEN.get() { QUICK } else { EVERY };
         let width = if live { LIVE_WIDTH } else { WIDTH };
         // En direct, une image à part : les vignettes gardent la leur, petite, une par seconde.
         let key = &if live { live_key(key) } else { key.to_string() };
@@ -155,7 +179,7 @@ impl Previews {
         let mut e = entry.lock().unwrap_or_else(|p| p.into_inner());
         e.asked = Instant::now();
         if let Some((at, jpeg)) = &e.made {
-            if at.elapsed() < if live { LIVE } else { EVERY } {
+            if at.elapsed() < if live { LIVE } else { every } {
                 return Ok(jpeg.clone());
             }
         }

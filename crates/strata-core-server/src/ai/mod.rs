@@ -864,6 +864,13 @@ async fn put_access(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Les modèles d'un fournisseur (bloquant).
+pub fn models_of(s: &AppState, id: &str) -> Result<Vec<String>, String> {
+    let set = load(&s.data_dir);
+    let p = set.providers.iter().find(|p| p.id == id && p.on).ok_or("no such provider")?;
+    services::models(p)
+}
+
 /// Les services permis à ce plugin (et allumés), avec leur clé.
 pub fn granted_to(set: &Settings, app: &str) -> Vec<Value> {
     let allowed = set.access.get(app).cloned().unwrap_or_default();

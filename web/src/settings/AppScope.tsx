@@ -18,7 +18,7 @@ import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
 import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
 import { FlowsTab } from './AppFlows';
-import { STUDIO_TAB, StudiosPage } from './studios/Studios';
+import { StudiosPage } from './studios/Studios';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -71,10 +71,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   useEffect(() => {
     if ((section === 'acces' || section === 'stockage') && view) to(hasStorage ? 'fichiers' : '');
     // Les flux d'un studio : dans Studios.
-    else if (studios && section === 'flux') {
-      remember(STUDIO_TAB, 'flux');
-      to('studios');
-    }
+    else if (studios && section === 'flux') to('studios');
     // L'ancien onglet Sorties : Flux.
     else if ((section === 'outputs' || (section === 'flux' && flowsPage)) && m) to(hasFlows ? 'flux' : (flowsPage?.id ?? ''));
     // L'ancien onglet API : dans Contrôle.

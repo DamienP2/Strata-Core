@@ -13,6 +13,10 @@
 //! GET  /api/studios/calls  → {"channels": [{"n", "guest"}], "waiting": [guest]} | null (sans Strata Call) ; guest : {"id", "name"}
 //! POST /api/studios/calls  {"guest": "<id>", "ch": 2} : l'invité prend ce canal (0 : il attend)
 //! GET  /api/studios/calls/{guest}/snap : son image (JPEG)
+//! GET  /api/studios/graphics → les modèles et les zones des projets chargés ; /{projet}/{modèle} : son image (PNG)
+//! GET  /api/studios/air    → les voies de Strata Air et ses profils
+//! GET  /api/studios/models/{service} → {"models": ["…"]}
+//! POST /api/studios/test   {"studio", "what", "id", "with"} → {"ok", "text"} : un essai (`tests_of`)
 //! ```
 //!
 //! Chez le plugin (`path` de `[studios]`) : `POST` la liste à chaque changement, `GET` ce qui est
@@ -51,9 +55,12 @@ use crate::{
 };
 
 mod devices;
+mod gear;
 mod live;
 mod set;
+mod tests_of;
 use devices::{Lights, Mixer, Power, Recorder, Store, MASK};
+use gear::{Ai, Dress, Net, Player};
 
 /// Le studio de départ : celui du plugin d'avant les studios (ses flux gardent leurs noms).
 pub const HOME: &str = "studio";
@@ -100,7 +107,8 @@ pub struct Control {
 pub struct Line {
     /// L'identifiant de son entrée chez le plugin.
     pub id: String,
-    /// `audio` (du son seul), `call` (un invité à distance), `graphics` (l'habillage) ou `other`.
+    /// `audio` (du son seul), `call` (un invité à distance), `graphics` (l'habillage), `player` (l'image du player de même
+    /// identifiant) ou `other`.
     pub kind: String,
     pub name: String,
     /// Du son : les voies dont le studio se sert (0 : toutes).
@@ -108,7 +116,7 @@ pub struct Line {
     pub last: u8,
 }
 
-const KINDS: [&str; 4] = ["audio", "call", "graphics", "other"];
+const KINDS: [&str; 5] = ["audio", "call", "graphics", "player", "other"];
 
 /// Le micro d'une place : une entrée du studio, et sa voie (0 : toutes) ; `input` vide : aucun.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -139,6 +147,11 @@ pub struct Studio {
     pub mixer: Mixer,
     pub store: Store,
     pub recorders: Vec<Recorder>,
+    pub players: Vec<Player>,
+    /// La commande de l'écran de contrôle par le réseau.
+    pub back: Net,
+    pub dress: Dress,
+    pub ai: Ai,
     pub lights: Lights,
     pub power: Power,
     pub set: set::Set,
@@ -161,7 +174,12 @@ fn unhide(mut l: Vec<Studio>, was: &[Studio]) -> Vec<Studio> {
 fn passwords(s: &mut Studio) -> Vec<(String, &mut String)> {
     let of = s.id.clone();
     let cams = s.cameras.iter_mut().map(|c| (c.id.clone(), &mut c.password));
-    cams.chain(s.recorders.iter_mut().map(|r| (format!("{of}/{}", r.id), &mut r.password))).collect()
+    let mut l: Vec<(String, &mut String)> = cams.chain(s.recorders.iter_mut().map(|r| (format!("{of}/{}", r.id), &mut r.password))).collect();
+    l.extend(s.players.iter_mut().map(|p| (format!("{of}/{}", p.id), &mut p.password)));
+    l.extend(s.set.screens.iter_mut().map(|x| (format!("{of}/screen/{}", x.id), &mut x.net.key)));
+    l.push((format!("{of}/back"), &mut s.back.key));
+    l.push((format!("{of}/ai"), &mut s.ai.key));
+    l
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -304,8 +322,18 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
         let of = |e: String| format!("{n}: {e}");
         let mixer = devices::mixer(s.mixer, &ids).map_err(of)?;
         let lights = devices::lights(s.lights).map_err(of)?;
+        let recorders = devices::recorders(s.recorders, &ids, &mixer).map_err(of)?;
+        // Le player parti, son image n'a plus d'entrée ; la page la crée avec lui.
+        let players = gear::players(s.players, &recorders).map_err(of)?;
+        for l in lines.iter_mut() {
+            l.retain(|x| x.kind != "player" || players.iter().any(|p| p.id == x.id));
+        }
         out.push(Studio {
-            recorders: devices::recorders(s.recorders, &ids, &mixer).map_err(of)?,
+            recorders,
+            players,
+            back: gear::net(s.back).map_err(of)?,
+            dress: gear::dress(s.dress),
+            ai: gear::ai(s.ai).map_err(of)?,
             store: devices::store(s.store),
             power: devices::power(s.power, &lights),
             set: set::clean(s.set).map_err(of)?,
@@ -363,6 +391,28 @@ pub fn blocks_of(s: &AppState, a: &Installed) -> Vec<(String, String)> {
         return Vec::new();
     }
     s.studios.all().into_iter().map(|x| (x.id, x.name)).collect()
+}
+
+/// Les sorties de plugins qu'une voie de Strata Air enregistre pour un studio (leurs clés) : Air n'enregistre qu'un flux
+/// déjà encodé, le Core encode donc aussi celles-là.
+pub fn taped(s: &AppState) -> std::collections::HashSet<String> {
+    let Some((a, _)) = app_of(s) else { return Default::default() };
+    taped_of(&a.manifest.id, &s.studios.all(), &crate::flows::inputs_seen())
+}
+
+fn taped_of(app: &str, l: &[Studio], inputs: &[(String, String, String)]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for x in l {
+        for r in x.recorders.iter().filter(|r| r.kind == "air" && !r.channel.is_empty()) {
+            if matches!(r.records.as_str(), "pgm" | "clean") {
+                let ch = if x.id == HOME { r.records.clone() } else { format!("{}.{}", x.id, r.records) };
+                out.insert(crate::sources::output_key(app, &ch));
+            } else if let Some((_, _, key)) = inputs.iter().find(|(p, i, k)| p == app && *i == r.records && k.starts_with("plugin/")) {
+                out.insert(key.clone());
+            }
+        }
+    }
+    out
 }
 
 /// Les studios, comme régies de la page Postes (aucun sans plugin qui les fait tourner).
@@ -480,6 +530,11 @@ pub fn routes() -> Router<Shared> {
         .route("/api/studios/levels", get(live::levels))
         .route("/api/studios/calls", get(live::calls).post(live::place))
         .route("/api/studios/calls/{guest}/snap", get(live::snap))
+        .route("/api/studios/graphics", get(live::graphics))
+        .route("/api/studios/graphics/{project}/{template}", get(live::template))
+        .route("/api/studios/air", get(live::air))
+        .route("/api/studios/models/{provider}", get(live::models))
+        .route("/api/studios/test", post(tests_of::test))
         .route("/api/studios/lights", post(lights))
         .route("/api/studios/screen", post(renew))
         .route("/api/studios/decor", post(add_decor).layer(DefaultBodyLimit::disable()))
@@ -721,6 +776,22 @@ mod tests {
 
     fn studio(id: &str, number: u32, name: &str) -> Studio {
         Studio { id: id.into(), number, name: name.into(), ..Studio::default() }
+    }
+
+    #[test]
+    fn what_air_tapes_for_a_studio_is_encoded() {
+        let r =
+            |kind: &str, channel: &str, records: &str| Recorder { kind: kind.into(), channel: channel.into(), records: records.into(), ..Recorder::default() };
+        let mut a = studio(HOME, 1, "A");
+        a.recorders = vec![r("air", "E", "pgm"), r("air", "", "clean"), r("hyperdeck", "", "clean"), r("air", "F", "c1"), r("air", "G", "c2")];
+        let mut b = studio("b", 2, "B");
+        b.recorders = vec![r("air", "H", "clean")];
+        let i = |id: &str, key: &str| ("studio".to_string(), id.to_string(), key.to_string());
+        let got = taped_of("studio", &[a, b], &[i("c1", "plugin/sim/cam1"), i("c2", "sdi/a/1")]);
+        let mut got: Vec<_> = got.into_iter().collect();
+        got.sort();
+        // Une caméra reçue par le Core a déjà son flux encodé.
+        assert_eq!(got, ["plugin/sim/cam1", "plugin/studio/b.clean", "plugin/studio/pgm"]);
     }
 
     #[test]

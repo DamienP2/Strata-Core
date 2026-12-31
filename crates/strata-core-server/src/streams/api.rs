@@ -250,8 +250,8 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
 }
 
 /// L'aperçu d'un flux MXL du serveur (une image, ou en direct).
-async fn mxl_preview(s: Shared, key: String, flow: String, live: bool) -> ApiResult<axum::response::Response> {
-    crate::hardware::preview::answer(live, move || {
+async fn mxl_preview(s: Shared, key: String, flow: String, pace: preview::Pace) -> ApiResult<axum::response::Response> {
+    crate::hardware::preview::answer(pace, move || {
         let mxl = mxl_of(&s).ok_or("no MXL")?;
         s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
     })

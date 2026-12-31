@@ -3,7 +3,7 @@
 import { t } from '@strata/ui';
 import { api } from '../../api';
 import type { Graph } from '../routing/model';
-import { bodyOf, docOf, linksOf, screenPort, wrong, type StudiosDoc, type StudiosState } from './model';
+import { bodyOf, docOf, idleTapes, linksOf, screenPort, wrong, type StudiosDoc, type StudiosState } from './model';
 
 export interface Snap {
   state: StudiosState;
@@ -16,7 +16,7 @@ export const noteNames = (l: Iterable<readonly [string, string]>) => {
   for (const [k, v] of l) names.set(k, v);
 };
 export const nameOf = (v: unknown) => (typeof v === 'string' && (names.get(v) || CHOICES[v]?.())) || v;
-/** Les choix de l'onglet « Allumage et fin ». */
+/** Les choix d'un studio : à l'allumage et à la fin, les appareils. */
 export const CHOICES: Record<string, () => string> = {
   show: () => t('The ambiance of the show'),
   on: () => t('Switched on'),
@@ -27,12 +27,24 @@ export const CHOICES: Record<string, () => string> = {
   open: () => t('Not muted'),
   cut: () => t('Muted'),
   check: () => t('Free space checked'),
+  cue: () => t('First clip ready'),
   copy: () => t('Stopped, files copied'),
   stop: () => t('Stopped'),
+  air: () => 'Strata Air',
+  hyperdeck: () => 'HyperDeck',
+  vmix: () => 'vMix',
+  atem: () => 'ATEM',
+  mixer: () => t('Mixer'),
+  samsung: () => 'Samsung',
+  lg: () => 'LG',
+  sony: () => 'Sony Bravia',
+  pjlink: () => 'PJLink',
+  ptz: () => t('Motorized'),
+  fixed: () => t('Fixed'),
 };
 
 export function snapDoc(s: Snap): StudiosDoc {
-  noteNames(s.graph.nodes.flatMap((n) => (n.type === 'plugin' ? n.outputs.map((o) => [o.port, `${n.label} · ${o.name}`] as const) : [[n.id, n.label] as const])));
+  noteNames(s.graph.nodes.flatMap((n) => (n.type === 'plugin' ? [...n.outputs, ...n.inputs].map((o) => [o.port, `${n.label} · ${o.name}`] as const) : [[n.id, n.label] as const])));
   return docOf(s.state, s.graph);
 }
 
@@ -53,10 +65,11 @@ export async function writeStudios(next: StudiosDoc, base: StudiosDoc, s: Snap) 
   const app = s.state.app ?? '';
   await api('PUT', '/api/studios', { studios: bodyOf(next) });
   const wanted = linksOf(next, base, app, () => '');
-  if (!wanted.length) return;
+  if (!wanted.length && !next.studios.some((x) => x.recorders.some((r) => r.kind === 'air' && r.channel))) return;
   // Relu : un studio nouveau a maintenant son canal.
   const graph = await api<Graph>('GET', '/api/flows/graph');
-  for (const l of linksOf(next, base, app, (id) => screenPort(graph, app, id))) {
+  const links = linksOf(next, base, app, (id) => screenPort(graph, app, id));
+  for (const l of [...links, ...idleTapes(next, graph, app).filter((l) => !links.some((x) => x.to === l.to))]) {
     // Une sortie du serveur pas encore là : rien à relier.
     if (l.to.startsWith('d:') && !l.from && !base.studios.some((x) => x.output === l.to)) continue;
     await api('POST', '/api/flows/link', { ...l, force: true });

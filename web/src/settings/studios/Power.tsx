@@ -1,6 +1,6 @@
 // « Allumage et fin » : ce que fait chaque appareil du studio quand on l'allume et quand on l'éteint, et
 // l'extinction automatique.
-import { HardDrive, Lightbulb, Mic, Monitor, Power as PowerIcon, SlidersHorizontal, Video } from 'lucide-react';
+import { Clapperboard, HardDrive, Lightbulb, Mic, Monitor, MonitorPlay, Power as PowerIcon, SlidersHorizontal, Video } from 'lucide-react';
 import { Dropdown, Switch, t, tn } from '@strata/ui';
 import { CHOICES } from './data';
 import type { Live, Moment, StudioDoc } from './model';
@@ -17,7 +17,10 @@ export function PowerTab({ s, edit, live }: { s: StudioDoc; edit: Edit; live: Li
     { k: 'cameras', label: t('Cameras'), icon: Video, on: ['on'], off: ['standby', 'home'] },
     ...(s.mixer.kind ? [{ k: 'mixer', label: t('Mixer'), icon: SlidersHorizontal, on: [], off: [] } as Row] : []),
     { k: 'mics', label: t('Microphones'), icon: Mic, on: ['open'], off: ['cut'] },
-    { k: 'recorders', label: t('Recorders'), icon: HardDrive, on: ['check'], off: ['copy', 'stop'] },
+    { k: 'recorders', label: 'Recorders', icon: HardDrive, on: ['check'], off: ['copy', 'stop'] },
+    ...(s.players.length ? [{ k: 'players', label: 'Players', icon: Clapperboard, on: ['cue'], off: ['stop'] } as Row] : []),
+    // Les écrans du plateau qui se commandent par le réseau.
+    ...(s.set.screens.some((x) => x.net?.on) ? [{ k: 'walls', label: t('Set screens'), icon: MonitorPlay, on: ['on'], off: ['off'] } as Row] : []),
     { k: 'screen', label: t('Return screen'), icon: Monitor, on: ['on'], off: ['off'] },
   ];
   const name = (k: string, v: string) => s.lights.scenes.find((x) => x.id === v)?.name ?? (CHOICES[`${k}.${v}`] ?? CHOICES[v])?.() ?? v;

@@ -555,6 +555,40 @@ impl Transfer<'_> {
         Ok(Some(out))
     }
 
+    /// Le fichier est là-bas en entier. Un serveur qui ne dit pas les tailles : il y est, c'est tout ce qu'on sait.
+    pub async fn whole(&self, dir: &str, name: &str, size: u64) -> Result<(), String> {
+        let t = self.target;
+        let there = match t.kind.as_str() {
+            "dir" | "nfs" => {
+                let at = self.root().join(dir).join(name);
+                Some(tokio::fs::metadata(&at).await.map(|m| m.len()).map_err(|_| "the copy is not there".to_string())?)
+            }
+            "smb" => {
+                let (ok, said) = self.smb(dir, &format!("ls \"{name}\"")).await?;
+                if !ok {
+                    return Err(explain("smb", None, &said));
+                }
+                smb_size(&said, name)
+            }
+            "ftp" | "webdav" => {
+                let (code, said) = self.curl(&["-I".into(), self.url(dir, name)], 30).await?;
+                if code != Some(0) {
+                    return Err("the copy is not there".into());
+                }
+                head_size(&said)
+            }
+            _ => None,
+        };
+        match there {
+            Some(n) if n != size => Err(format!("the copy is not whole: {n} bytes out of {size}")),
+            Some(_) => Ok(()),
+            None => match self.entries(dir).await? {
+                Some(l) if l.iter().any(|(n, _)| n == name) => Ok(()),
+                _ => Err("the copy is not there".into()),
+            },
+        }
+    }
+
     /// Envoie un fichier (les dossiers faits en chemin), sous un nom provisoire puis le bon.
     pub async fn put(&self, file: &Path, dir: &str, name: &str) -> Result<(), String> {
         let t = self.target;
@@ -1080,9 +1114,30 @@ async fn browse(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     }
 }
 
+/// La taille d'un fichier dans la réponse de `ls` : « nom   A   1234  Thu … ».
+fn smb_size(said: &str, name: &str) -> Option<u64> {
+    let rest = said.lines().find_map(|l| l.trim_start().strip_prefix(name))?;
+    let mut w = rest.split_whitespace();
+    let first = w.next()?;
+    first.parse().ok().or_else(|| w.next()?.parse().ok())
+}
+
+/// `Content-Length` d'une réponse d'en-têtes (la dernière : après les redirections).
+fn head_size(said: &str) -> Option<u64> {
+    said.lines().rev().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))?.1.trim().parse().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_size_of_a_copy() {
+        let said = "  A - PGM.mov                         A  73400320  Thu Dec 31 10:00:00 2026\n\n\t\t1000 blocks of size 1024. 10 blocks available\n";
+        assert_eq!((smb_size(said, "A - PGM.mov"), smb_size(said, "B.mov")), (Some(73_400_320), None));
+        assert_eq!(head_size("HTTP/1.1 200 OK\r\nContent-Length: 42\r\n"), Some(42));
+        assert_eq!(head_size("HTTP/1.1 200 OK\r\n"), None);
+    }
 
     #[test]
     fn space_as_each_protocol_says_it() {

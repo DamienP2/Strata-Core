@@ -129,8 +129,10 @@ pub fn cost_of(s: &crate::state::AppState, src: &Source, limits: &meta::Limits) 
 fn sources_stamp(s: &crate::state::AppState) -> Vec<Option<(std::time::SystemTime, u64, u64)>> {
     use std::os::unix::fs::MetadataExt;
     let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), m.ino()));
-    let mut v: Vec<_> =
-        ["hardware.json", "streams.json", "patterns.json", "source-meta.json", "features.json"].iter().map(|f| stamp(&s.data_dir.join(f))).collect();
+    let mut v: Vec<_> = ["hardware.json", "streams.json", "patterns.json", "source-meta.json", "features.json", "studios.json"]
+        .iter()
+        .map(|f| stamp(&s.data_dir.join(f)))
+        .collect();
     v.push(crate::hardware::mxl_of(s).and_then(|m| stamp(m.domain())));
     v
 }
@@ -379,6 +381,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         }
     }
     // Le flux encodé de chacune : celui d'origine d'un flux réseau, sinon celui du Core.
+    let taped = crate::studios::taped(s);
     for src in &mut v {
         if let Some(id) = src.key.strip_prefix("stream-in/") {
             src.relay =
@@ -390,7 +393,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             }
             src.raw = crate::streams::tap::url(&src.key);
             src.settling = src.enabled && st.as_ref().is_none_or(crate::streams::engine::InputStatus::unsettled);
-        } else if relay::eligible(src) {
+        } else if relay::eligible(src) || (taped.contains(&src.key) && src.enabled && !src.disconnected && src.video.is_some()) {
             src.relay = s.relays.url(&s.data_dir, &src.key);
             src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
         }
@@ -657,7 +660,7 @@ pub fn keep_active(app: &Shared) {
         // Coupées : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
         a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && x.enabled));
         // Un relais à l'écoute pour chaque source qu'une appli peut vouloir encodée.
-        let wanted: Vec<Source> = all.iter().filter(|x| relay::eligible(x)).cloned().collect();
+        let wanted: Vec<Source> = all.iter().filter(|x| x.relay.is_some() && !x.key.starts_with("stream-in/")).cloned().collect();
         a.relays.keep(&a, &wanted);
         std::thread::sleep(std::time::Duration::from_secs(5));
     });

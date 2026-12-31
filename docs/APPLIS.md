@@ -1548,9 +1548,10 @@ path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
 ```
 
 Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglet
-Studios ; chaque studio y a ses réglages, ses caméras, ses appareils et ses flux) : le numéro, le nom, les
-caméras (et leur compte), le mélangeur (vMix, ATEM), les enregistreurs, ce qui commande
-le studio (tablette, écran tactile, Stream Deck), l'écran de contrôle, et ce qui se passe à
+Studios, avec un onglet par famille d'équipement) : le numéro, le nom, les
+caméras (et leur compte), les Calls, les canaux Graphics, les players, les enregistreurs, le son, le mélangeur
+(vMix, ATEM), les écrans, le plateau, les lumières, le stockage, l'IA, ce qui commande
+le studio (tablette, écran tactile, Stream Deck), et ce qui se passe à
 l'allumage et à la fin. Cet onglet est celui d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
 changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
 
@@ -1582,6 +1583,17 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
                "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
                        "mics": "" | "cut", "recorders": "" | "copy" | "stop", "screen": "" | "off"},
                "auto": true, "minutes": 30},
+     (depuis le Core 0.5.239, et "kind": "player" dans "lines", "kind": "air" avec "channel" et "profile" dans "recorders",
+      "players": "" | "cue" | "stop" et "walls": "" | "on" | "off" dans "power" :)
+     "players": [{"id": "p-…", "kind": "air" | "hyperdeck" | "vmix", "name": "Jingles", "channel": "A", "address": "…",
+                  "user": "", "password": ""}],
+     "store": {…, "servers": [{"server": "<serveur de fichiers>", "read": true, "write": true, "dir": "…"}],
+               "verify": true, "rushes": 30, "films": 0},
+     "back": {"on": true, "brand": "samsung" | "lg" | "sony" | "pjlink", "address": "…", "key": "…",
+              "input": "" | "hdmi1" | … | "hdmi4" | "dp" | "sdi"},                  (et "net", pareil, dans chaque écran de "set")
+     "dress": {"all": true, "templates": ["<modèle>"], "every": true, "layers": ["<zone>"]},
+     "ai": {"on": true, "direct": true, "speech": true, "chapters": false, "questions": false,
+            "provider": "<service>", "model": "…", "mcp": ["<connecteur>"], "open": false, "key": "…"},
      (depuis le Core 0.5.229 ; et "x", "z", "h" pour chaque caméra, "turn" (degrés, null : vers sa place) depuis le Core 0.5.238, "shape", "x", "y", "z", "aim" pour chaque projecteur :)
      "set": {"decor": {"file": "<id>.glb" | "", "name": "studio.glb", "size": 8400000, "x": 0, "z": 0, "turn": 0},
              "table": {"shape": "round" | "rect" | "radio" | "none", "size": 2.36, "depth": 1.2, "turn": 0, "places": [139, 189, 239, 289], "host": 0},
@@ -1613,8 +1625,30 @@ ne déclare plus `multiple`. À la première mise à jour, le Core reprend dans 
 avait déjà ; d'ici là `lines` est `null` et l'appli garde les siennes.
 
 ```
-GET <port><path>/levels?studio=<id>   → {"inputs": {"<entrée>": [-18.2, -20.0]}}     (dBFS, une valeur par voie)
+GET <port><path>/levels?studio=<id>   → {"inputs": {"<entrée>": [-18.2, -20.0]},     (dBFS, une valeur par voie)
+                                         "outputs": {"oreillette": [-20.0, -20.0]}}  (ses canaux de son, Core ≥ 0.5.239)
 ```
+
+**Players, écrans, stockage, habillages, IA** (Core ≥ 0.5.239). L'image d'un player arrive par la `line` qui a son
+`id` ; `air` : la voie `channel` de Strata Air. Un enregistreur `air` prend le profil `profile` (vide : celui de la voie),
+et le Core encode et relie lui-même ce qu'il enregistre à cette voie. `back` commande l'écran de retour par le réseau, `net` un
+écran du plateau. `store.servers` : où l'appli prend ses médias (`read`) et où elle copie ses tournages (`write`), dans
+ce que l'onglet Fichiers lui permet ; `verify` : elle demande au Core de relire la taille de chaque fichier arrivé
+(`verify` dans `POST /api/apps/{id}/sends`) ; `rushes` et `films` : les jours où ce serveur les garde (0 : toujours), et
+rien ne s'efface sans une copie entière ailleurs. `dress` : les modèles et les zones de Strata Graphics que les émissions
+peuvent prendre. `ai.open` : un assistant de l'extérieur lit le studio à `/<studio>/mcp`, avec la clé `ai.key`.
+
+Chaque bouton « Tester » ou « Essayer » de la page demande à l'appli, avec les réglages affichés, même pas encore
+enregistrés (le Core remet le mot de passe qu'il garde, si l'adresse n'a pas changé) :
+
+```
+POST <port><path>/test   {"studio": "<id>", "what": "…", "id": "…", "with": {…}}   → {"ok": true, "text": "Sony FR7"}
+     ce qui répond : "camera", "deck", "recorder", "player", "mixer", "screen", "graphics" (id : le canal), "mcp", "ai"
+     un geste : "screen-on", "screen-off", "screen-input", "play", "stop", "walls" (chaque écran dit son nom), "beep",
+     "cut" (le mélangeur montre l'entrée id), "back" (il revient à son image), "on", "off" (le studio)
+```
+
+L'appli refuse les gestes pendant un tournage. `ok` à `false` : `text` dit pourquoi.
 
 **Les lumières** (`node` et `cuecore` : Core ≥ 0.5.228). `ma3` : grandMA3 onPC ou console, par OSC ;
 une ambiance est la cue `cue` de la séquence `sequence`, `off` la commande qui éteint (vide : les

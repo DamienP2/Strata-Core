@@ -37,6 +37,16 @@ export interface ScreenDoc {
   stand: boolean;
   /** Ce qu'il montre au repos : '' le fond de l'émission, `black`. */
   back: string;
+  net?: Net;
+}
+/** Un écran commandé par le réseau. */
+export interface Net {
+  on: boolean;
+  brand: string;
+  address: string;
+  key: string;
+  /** L'entrée où est branché le studio ('' : ne pas y toucher). */
+  input: string;
 }
 export interface FixtureDoc {
   id: string;

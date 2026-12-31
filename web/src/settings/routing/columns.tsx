@@ -318,13 +318,6 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
           {at.starts.slice(1).map((r) => (
             <i key={r} className="rt-sep" style={{ gridRow: r + 1 }} />
           ))}
-          {!v.phone &&
-            at.heads.map((h) => (
-              <div key={h.row} className="rt-ttl" style={{ gridRow: h.row + 1 }}>
-                <span>{h.ins}</span>
-                <span>{h.outs}</span>
-              </div>
-            ))}
           {ins.map((x) => (
             <div key={x.port} style={{ gridRow: at.rows.get(x.port)! + 1 }} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
               <PortBtn v={v} id={x.port} />

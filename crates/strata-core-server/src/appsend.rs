@@ -66,6 +66,9 @@ struct SendReq {
     /// A file of that name already there: `rename` (another name, the default), `replace`, `skip`.
     #[serde(default)]
     exists: String,
+    /// La taille du fichier est relue là-bas, une fois envoyé.
+    #[serde(default)]
+    verify: bool,
 }
 
 pub fn routes() -> Router<Shared> {
@@ -301,7 +304,10 @@ async fn send(
             }
         }
         set(&job, |j| j.name = name.clone());
-        let result = t.put(&file, &dir, &name).await;
+        let mut result = t.put(&file, &dir, &name).await;
+        if result.is_ok() && b.verify {
+            result = t.whole(&dir, &name, bytes).await;
+        }
         match &result {
             Ok(()) => tracing::info!("{app} : {} envoyé à {}", name, target.name),
             Err(e) => tracing::warn!("{app} : {} non envoyé à {} : {e}", name, target.name),

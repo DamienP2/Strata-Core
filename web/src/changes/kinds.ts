@@ -257,9 +257,11 @@ export const KINDS: Record<string, KindDef> = {
     lines: (edits, docs, tr) =>
       linesOf(
         edits.map((e) => {
-          const secret = e.path[e.path.length - 1] === 'password';
+          const last = e.path[e.path.length - 1];
+          const secret = last === 'password' || last === 'key';
           const said = (v: unknown) => (secret ? v && '••••••' : studioName(v));
-          return { ...e, base: said(e.base), value: said(e.value) };
+          const path = e.path.map((x) => (typeof x === 'string' && /^[di]:/.test(x) ? { id: String(studioName(x)) } : x));
+          return { ...e, path, base: said(e.base), value: said(e.value) };
         }),
         docs,
         tr,

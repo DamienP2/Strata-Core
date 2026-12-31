@@ -274,7 +274,7 @@
 .st-dd-btn.open > svg { transform: rotate(180deg); }
 :is(.st-field, .st-modal, .st-page-main) .st-dd-btn { height: var(--h-md); padding-left: var(--sp-3); font-size: var(--fs-md); }
 .st-table .st-dd-btn { height: var(--h-sm); font-size: var(--fs-sm); }
-.st-dd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-dd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
 .st-dd-detail { margin-left: var(--sp-2); font-size: var(--fs-sm); color: var(--text-3); }
 .st-dd-icon { flex: none; display: grid; place-items: center; width: 14px; }
 @keyframes st-dd-in { from { opacity: 0; transform: translateY(-4px); } }

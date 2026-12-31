@@ -1,4 +1,5 @@
-//! Ce que la page des studios montre du plateau en marche : le niveau de ses micros, et les invités de Strata Call.
+//! Ce que la page des studios montre en direct : le niveau de ses micros, les invités de Strata Call, les habillages de
+//! Strata Graphics, les voies de Strata Air, les modèles d'IA.
 use axum::{
     extract::{Path, Query, State},
     http::{header, Method, StatusCode},
@@ -18,6 +19,8 @@ use crate::{
 
 /// Le plugin des invités à distance.
 const CALL: &str = "call";
+const GRAPHICS: &str = "graphics";
+const AIR: &str = "air";
 
 #[derive(Deserialize)]
 pub(super) struct Of {
@@ -58,6 +61,74 @@ pub(super) async fn calls(State(s): State<Shared>, CurrentUser(me): CurrentUser)
     .await
 }
 
+/// Lit chez un plugin, au nom de la personne ; None : il n'est pas là, ou refuse.
+fn read(s: &Shared, me: &crate::auth::User, app: &str, path: &str) -> Option<Value> {
+    behalf::by(s, me, app, Method::GET, path, None).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+/// D'un projet de Graphics, ce que montre la page : ses modèles et ses zones.
+fn dress_of(id: &str, p: &Value) -> Value {
+    let l = |k: &str| p[k].as_array().cloned().unwrap_or_default();
+    let named = |x: &Value| Some((x["id"].as_str()?.to_string(), x["name"].as_str().unwrap_or_default().to_string()));
+    let templates: Vec<Value> = l("templates").iter().filter_map(named).map(|(t, n)| json!({ "id": t, "name": n })).collect();
+    let zones: Vec<Value> = l("zones").iter().filter_map(named).map(|(z, n)| json!({ "id": z, "name": n })).collect();
+    json!({ "id": id, "name": p["name"], "templates": templates, "layers": zones })
+}
+
+/// Les canaux de Strata Graphics et les projets qui y sont chargés (`absent` : pas de Graphics).
+pub(super) async fn graphics(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    blocking(move || {
+        let Some(Value::Array(l)) = read(&s, &me, GRAPHICS, "/api/channels") else { return Json(json!({ "channels": [], "projects": [], "absent": true })) };
+        let project = |c: &Value| c["projectId"].as_str().or(c["project_id"].as_str()).filter(|p| valid_name(p)).map(str::to_string);
+        let channels: Vec<Value> = l.iter().map(|c| json!({ "id": c["id"], "name": c["name"], "project": project(c) })).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let loaded = l.iter().filter_map(project).filter(|p| seen.insert(p.clone()));
+        let projects: Vec<Value> = loaded.filter_map(|p| read(&s, &me, GRAPHICS, &format!("/api/projects/{p}")).map(|v| dress_of(&p, &v))).collect();
+        Json(json!({ "channels": channels, "projects": projects }))
+    })
+    .await
+}
+
+/// Un identifiant de Graphics, sans rien qui sorte de son adresse.
+fn valid_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+}
+
+pub(super) async fn template(State(s): State<Shared>, CurrentUser(me): CurrentUser, Path((p, t)): Path<(String, String)>) -> ApiResult<impl IntoResponse> {
+    require(me.admin)?;
+    let none = || (StatusCode::NOT_FOUND, "no picture".to_string());
+    if !valid_name(&p) || !valid_name(&t) {
+        return Err(none());
+    }
+    let path = format!("/api/projects/{p}/templates/{t}/thumbnail.png?w=480");
+    let b = blocking(move || behalf::by(&s, &me, GRAPHICS, Method::GET, &path, None)).await?.map_err(|_| none())?;
+    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=60")], b))
+}
+
+/// D'Air, ce que montre la page : ses voies, ce qu'elles lisent ou enregistrent, ses profils.
+fn air_of(v: &Value) -> Value {
+    let l = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let channel = |c: &Value| {
+        let clips: Vec<Value> = l(&c["playlist"]).iter().map(|i| json!({ "id": i["id"], "name": i["name"] })).collect();
+        json!({ "id": c["id"], "kind": c["kind"], "name": c["name"], "source": c["source"], "codecs": c["codecs"], "clips": clips,
+            "state": c["play"]["state"], "clip": c["play"]["clip"], "posMs": c["play"]["posMs"], "outMs": c["play"]["outMs"], "recording": !c["rec"]["clip"].is_null() })
+    };
+    let profile = |p: &Value| json!({ "id": p["id"], "name": p["name"], "spec": p["spec"] });
+    json!({ "channels": l(&v["channels"]).iter().map(channel).collect::<Vec<_>>(), "profiles": l(&v["profiles"]).iter().map(profile).collect::<Vec<_>>() })
+}
+
+pub(super) async fn air(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    blocking(move || Json(read(&s, &me, AIR, "/api/state").map_or(Value::Null, |v| air_of(&v)))).await
+}
+
+/// Les modèles d'un service de Système › IA.
+pub(super) async fn models(State(s): State<Shared>, CurrentUser(me): CurrentUser, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    blocking(move || crate::ai::models_of(&s, &id).map(|l| Json(json!({ "models": l }))).map_err(bad)).await?
+}
+
 #[derive(Deserialize)]
 pub(super) struct Place {
     guest: String,
@@ -88,6 +159,20 @@ pub(super) async fn snap(State(s): State<Shared>, CurrentUser(me): CurrentUser, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_page_shows_of_graphics_and_air() {
+        let p = json!({ "name": "Le Club", "templates": [{ "id": "t", "name": "Synthé", "layers": [1] }, { "name": "sans id" }], "zones": [{ "id": "lower", "name": "Bas" }] });
+        assert_eq!(
+            dress_of("p", &p),
+            json!({ "id": "p", "name": "Le Club", "templates": [{ "id": "t", "name": "Synthé" }], "layers": [{ "id": "lower", "name": "Bas" }] })
+        );
+        let v = air_of(
+            &json!({ "channels": [{ "id": "E", "kind": "recorder", "source": "sdi/1", "rec": { "clip": "x" }, "playlist": [] }], "profiles": [{ "id": "profile:a", "name": "XDCAM", "parts": {} }] }),
+        );
+        assert_eq!((&v["channels"][0]["recording"], &v["profiles"][0]["name"]), (&json!(true), &json!("XDCAM")));
+        assert!(valid_name("p-1_a") && !valid_name("../x") && !valid_name("a/b") && !valid_name(""));
+    }
 
     #[test]
     fn what_the_page_shows_of_call() {

@@ -95,7 +95,9 @@ export interface OutputStatus extends Sent {
 /** `wait` : la source n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) — un
  * panneau le dit à la place de l'image, qui va et vient pendant ce temps. */
 export function Preview({ src, on, empty, wait, children }: { src: string; on: boolean; empty: string; wait?: string | null; children?: ReactNode }) {
-  const live = useContext(LivePreview);
+  const mode = useContext(LivePreview);
+  const live = mode === true;
+  const every = mode === 'quick' ? 100 : 1000;
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   const visible = usePageVisible();
@@ -128,26 +130,26 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
     let seq = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let im: HTMLImageElement | null = null;
-    // L'image suivante est demandée une fois la précédente arrivée (ou ratée), au moins 1 s après
+    // L'image suivante est demandée une fois la précédente arrivée (ou ratée), au moins 1 s (`quick` : 0,1 s) après
     // le début de la précédente : jamais d'images qui s'empilent sur un serveur lent.
     const load = () => {
       const mine = ++seq;
       const start = Date.now();
-      const url = `${src}${src.includes('?') ? '&' : '?'}n=${start}-${n++}`;
-      const next = () => {
+      const url = `${src}${src.includes('?') ? '&' : '?'}n=${start}-${n++}${every < 1000 ? '&live=quick' : ''}`;
+      const next = (ok: boolean) => {
         if (gone || mine !== seq) return;
-        timer = setTimeout(load, Math.max(0, 1000 - (Date.now() - start)));
+        timer = setTimeout(load, Math.max(0, (ok ? every : 1000) - (Date.now() - start)));
       };
       im = new Image();
       im.onload = () => {
         if (gone || mine !== seq) return;
         setImg(url);
-        next();
+        next(true);
       };
       im.onerror = () => {
         if (gone || mine !== seq) return;
         setImg(null);
-        next();
+        next(false);
       };
       im.src = url;
     };
@@ -160,7 +162,7 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
         im.src = '';
       }
     };
-  }, [src, on, seen, visible, live]);
+  }, [src, on, seen, visible, live, every]);
   const stream = live && on && seen && visible && !failed ? `${src}${src.includes('?') ? '&' : '?'}live=1&n=${again}` : null;
   const shown = stream ?? (live ? null : img);
   return (
@@ -171,7 +173,7 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
           {wait}
         </span>
       ) : shown ? (
-        <StreamImg key={shown} src={shown} onError={() => live && setFailed(true)} />
+        <StreamImg key={stream ?? 'still'} src={shown} onError={() => live && setFailed(true)} />
       ) : (
         <span>{empty}</span>
       )}

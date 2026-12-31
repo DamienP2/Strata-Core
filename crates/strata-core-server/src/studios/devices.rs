@@ -2,7 +2,11 @@
 //! passe quand on l'allume et quand on l'éteint. Le Core les garde ; c'est le plugin qui leur parle.
 use serde::{Deserialize, Serialize};
 
-use super::{address, name, set, valid_id};
+use super::{
+    address,
+    gear::{self, Depot},
+    name, set, valid_id,
+};
 
 /// Ce que montre l'administrateur à la place d'un mot de passe gardé ; renvoyé tel quel, il ne change pas.
 pub const MASK: &str = "••••••••";
@@ -33,9 +37,12 @@ pub struct Mixer {
 #[serde(default)]
 pub struct Recorder {
     pub id: String,
-    /// `hyperdeck`, ou `mixer` : l'enregistrement du mélangeur lui-même.
+    /// `hyperdeck`, `air` (une voie de Strata Air), ou `mixer` : l'enregistrement du mélangeur lui-même.
     pub kind: String,
     pub name: String,
+    /// La voie d'Air (« E »), et le profil qu'elle enregistre (vide : le sien).
+    pub channel: String,
+    pub profile: String,
     pub address: String,
     pub user: String,
     pub password: String,
@@ -49,9 +56,17 @@ pub struct Recorder {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Store {
+    /// Avant le Core 0.5.239 : le seul serveur ; c'est maintenant le premier de `servers` où l'on copie, redit ici pour un
+    /// plugin pas encore à jour.
     pub server: String,
     pub dir: String,
     pub records: Vec<String>,
+    pub servers: Vec<Depot>,
+    /// La taille de chaque copie est relue.
+    pub verify: bool,
+    /// Ce que ce serveur garde, en jours (0 : toujours) : les rushes, le reste.
+    pub rushes: u32,
+    pub films: u32,
 }
 
 pub const RECORDS: [&str; 6] = ["pgm", "mp3", "clean", "cams", "mics", "vertical"];
@@ -59,7 +74,7 @@ pub const RECORDS: [&str; 6] = ["pgm", "mp3", "clean", "cams", "mics", "vertical
 impl Default for Store {
     fn default() -> Store {
         let records = RECORDS[..5].iter().map(|r| r.to_string()).collect();
-        Store { server: String::new(), dir: String::new(), records }
+        Store { server: String::new(), dir: String::new(), records, servers: Vec::new(), verify: true, rushes: 0, films: 0 }
     }
 }
 
@@ -153,8 +168,11 @@ pub struct Moment {
     pub mics: String,
     /// `check` ; `copy` (arrêtés, fichiers copiés) ou `stop`.
     pub recorders: String,
-    /// `on`, `off`.
+    /// Allumer : `cue` (le premier clip prêt) ; éteindre : `stop`.
+    pub players: String,
+    /// L'écran de contrôle, puis les écrans du plateau commandés par le réseau : `on`, `off`.
     pub screen: String,
+    pub walls: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -175,7 +193,9 @@ impl Default for Power {
             mixer: String::new(),
             mics: mics.into(),
             recorders: recorders.into(),
+            players: if screen == "on" { "cue" } else { "stop" }.into(),
             screen: screen.into(),
+            walls: screen.into(),
         };
         Power { on: m("show", "on", "open", "check", "on"), off: m("off", "standby", "cut", "copy", "off"), auto: true, minutes: 30 }
     }
@@ -226,22 +246,25 @@ pub fn recorders(l: Vec<Recorder>, cams: &[String], mixer: &Mixer) -> Result<Vec
         }
         let own = match r.kind.as_str() {
             "mixer" => true,
-            "hyperdeck" => false,
+            "hyperdeck" | "air" => false,
             k => return Err(format!("not a recorder: {k}")),
         };
+        let air = r.kind == "air";
         // Sans mélangeur, il n'a plus d'enregistrement à lui.
         if own && (mixer.kind.is_empty() || out.iter().any(|x: &Recorder| x.kind == "mixer")) {
             continue;
         }
         let ok = ["pgm", "clean"].contains(&r.records.as_str()) || (own && r.records == "iso") || (!own && cams.contains(&r.records));
-        let with = |s: &str| if own { String::new() } else { line(s, 128) };
+        let with = |s: &str| if own || air { String::new() } else { line(s, 128) };
         out.push(Recorder {
             name: name(&r.name)?,
-            address: if own { String::new() } else { address(&r.address)? },
+            channel: if air { gear::voice(&r.channel) } else { String::new() },
+            profile: if air { line(&r.profile, 64) } else { String::new() },
+            address: if own || air { String::new() } else { address(&r.address)? },
             user: with(&r.user),
-            password: if own { String::new() } else { r.password.chars().filter(|c| !c.is_control()).take(128).collect() },
+            password: if own || air { String::new() } else { r.password.chars().filter(|c| !c.is_control()).take(128).collect() },
             records: if ok { r.records } else { "pgm".into() },
-            aux: if own || mixer.kind != "atem" { 0 } else { r.aux.min(24) },
+            aux: if own || air || mixer.kind != "atem" { 0 } else { r.aux.min(24) },
             id: r.id,
             kind: r.kind,
         });
@@ -250,12 +273,18 @@ pub fn recorders(l: Vec<Recorder>, cams: &[String], mixer: &Mixer) -> Result<Vec
 }
 
 pub fn store(s: Store) -> Store {
-    let dir = line(&s.dir, 300);
-    // Jamais au-dessus du dossier du serveur.
-    let dir: Vec<&str> = dir.split('/').map(str::trim).filter(|p| !p.is_empty() && *p != "." && *p != "..").collect();
+    let mut servers = gear::depots(s.servers);
+    if servers.is_empty() && !s.server.trim().is_empty() {
+        servers = gear::depots(vec![Depot { server: s.server, read: true, write: true, dir: s.dir }]);
+    }
+    let first = servers.iter().find(|d| d.write).cloned().unwrap_or_default();
     Store {
-        server: line(&s.server, 64),
-        dir: dir.join("/"),
+        server: first.server,
+        dir: first.dir,
+        servers,
+        verify: s.verify,
+        rushes: s.rushes.min(3650),
+        films: s.films.min(3650),
         records: RECORDS.iter().filter(|r| s.records.iter().any(|x| x == *r)).map(|r| r.to_string()).collect(),
     }
 }
@@ -364,7 +393,9 @@ pub fn power(p: Power, lights: &Lights) -> Power {
             mixer: line(&on.mixer, 300),
             mics: one(on.mics, &["open"]),
             recorders: one(on.recorders, &["check"]),
+            players: one(on.players, &["cue"]),
             screen: one(on.screen, &["on"]),
+            walls: one(on.walls, &["on"]),
         },
         off: Moment {
             lights: scene(off.lights, "off"),
@@ -372,7 +403,9 @@ pub fn power(p: Power, lights: &Lights) -> Power {
             mixer: line(&off.mixer, 300),
             mics: one(off.mics, &["cut"]),
             recorders: one(off.recorders, &["copy", "stop"]),
+            players: one(off.players, &["stop"]),
             screen: one(off.screen, &["off"]),
+            walls: one(off.walls, &["off"]),
         },
         auto: p.auto,
         minutes: p.minutes.clamp(5, 720),
@@ -421,8 +454,15 @@ mod tests {
         let p = power(p, &ok);
         assert_eq!((p.on.lights.as_str(), p.off.lights.as_str(), p.off.cameras.as_str(), p.minutes), ("a", "", "home", 5));
         assert!(Power::default().auto && Power::default().minutes == 30);
-        let s = store(Store { dir: "/Montage/../Studio 1/".into(), records: vec!["cams".into(), "x".into(), "pgm".into()], ..Store::default() });
-        assert_eq!((s.dir.as_str(), s.records), ("Montage/Studio 1", vec!["pgm".to_string(), "cams".into()]));
+        let s = store(Store {
+            dir: "/Montage/../Studio 1/".into(),
+            server: "nas".into(),
+            records: vec!["cams".into(), "x".into(), "pgm".into()],
+            ..Store::default()
+        });
+        assert_eq!((s.dir.as_str(), &s.records), ("Montage/Studio 1", &vec!["pgm".to_string(), "cams".into()]));
+        // Le seul serveur d'avant devient le premier de la liste.
+        assert!(s.servers.len() == 1 && s.servers[0].write && s.servers[0].read && s.verify);
     }
 
     #[test]

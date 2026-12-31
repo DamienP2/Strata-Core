@@ -194,6 +194,41 @@ pub fn check_provider(p: &Provider) -> Health {
     h
 }
 
+/// Les modèles d'une réponse de `/v1/models`, ou de `/api/tags` (Ollama).
+fn names(v: &Value) -> Vec<String> {
+    let l = v["data"].as_array().or(v["models"].as_array());
+    let name = |m: &Value| m["id"].as_str().or(m["name"].as_str()).map(str::to_string);
+    let mut l: Vec<String> = l.into_iter().flatten().filter_map(name).collect();
+    l.sort();
+    l
+}
+
+/// Ses modèles (bloquant, 10 s au plus).
+pub fn models(p: &Provider) -> Result<Vec<String>, String> {
+    let a = agent();
+    let base = p.url.trim_end_matches('/');
+    let paths: &[&str] = if p.kind == "anthropic" { &["/v1/models?limit=100"] } else { &["/v1/models", "/api/tags"] };
+    let mut why = "no answer".to_string();
+    for path in paths {
+        let mut r = a.get(&format!("{base}{path}"));
+        if p.kind == "anthropic" {
+            r = r.header("x-api-key", &p.key).header("anthropic-version", ANTHROPIC_VERSION);
+        } else if !p.key.is_empty() {
+            r = r.header("authorization", &format!("Bearer {}", p.key));
+        }
+        match r.call() {
+            Ok(mut r) if r.status().is_success() => {
+                let b = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string())?;
+                let v: Value = serde_json::from_slice(&b).map_err(|_| "not a list of models".to_string())?;
+                return Ok(names(&v));
+            }
+            Ok(r) => why = format!("HTTP {}", r.status().as_u16()),
+            Err(e) => why = e.to_string(),
+        }
+    }
+    Err(why)
+}
+
 /// Une réponse JSON-RPC à la requête `id`, en JSON ou en flux d'événements (`text/event-stream`).
 fn rpc_answer(content_type: &str, body: impl Read, id: u64) -> Result<Value, String> {
     let matches = |v: &Value| v["id"].as_u64() == Some(id);
@@ -389,6 +424,13 @@ pub mod tests {
         assert!(!c.public().to_string().contains("secret"));
         // Le plugin permis, lui, la reçoit.
         assert_eq!(p.granted()["key"], "sk-ant-api03-secret-7f2a");
+    }
+
+    #[test]
+    fn models_are_listed() {
+        assert_eq!(names(&json!({ "data": [{ "id": "b" }, { "id": "a" }] })), ["a", "b"]);
+        assert_eq!(names(&json!({ "models": [{ "name": "llama3:8b" }] })), ["llama3:8b"]);
+        assert!(names(&json!({ "error": 1 })).is_empty());
     }
 
     #[test]
